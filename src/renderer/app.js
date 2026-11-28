@@ -4627,6 +4627,7 @@ async function sendToAgent(agent, text, images = []) {
     if (!s.started) {
       s.started = true;
       s.snap = snap || null;
+      if (s.snap) window.deck.gitKeepSnapshot(s.snap).catch(() => {});
     }
   }
   await window.deck.sendMessage(agent.id, withChecks(agent, text), images);
@@ -4905,6 +4906,10 @@ function loadSession(view, sessionId, cwd, transcript = null) {
     s.own = saved.own ? new Map(saved.own.map(f => [pathKey(f.path), f])) : null;
     s.shared = new Set(saved.shared || []);
     s.files = saved.files || [];
+    if (s.snap && await lostSnapshot(s, transcript)) {
+      s.files = await editsToFiles(cwd, s);
+      saveSession(sessionId, s);
+    } else if (s.snap) window.deck.gitKeepSnapshot(s.snap).catch(() => {});
     if (!s.snap && (saved.edits || []).some(e => !e.changes) && transcript) {
       s.edits = new Map();
       for (const p of transcript.prompts) if (p.turn?.files) addEdits(s, p.turn.files);
@@ -4917,6 +4922,54 @@ function loadSession(view, sessionId, cwd, transcript = null) {
     if (s.files.length) await sessionCard(view, cwd).update(s.files, { tasks: s.tasks });
   });
   return s.loaded;
+}
+
+// The snapshot the card compares with is gone (git's clean-up removed it
+// before Agent Hub kept it, see keepSnapshot in git.js): the card adds up
+// the tasks' changes from the chat instead, as without a snapshot.
+async function lostSnapshot(s, transcript) {
+  if (!s.snap || !transcript || await window.deck.gitSnapshotKept(s.snap).catch(() => true)) return false;
+  s.snap = null;
+  s.own = null;
+  s.shared = new Set();
+  s.edits = new Map();
+  // A task's card shown twice (by a turn of it that background work woke
+  // up, before oneCardPerTask) counts once.
+  let last = '';
+  for (const p of transcript.prompts) {
+    if (!p.turn?.files?.length) continue;
+    const key = filesKey(p.turn.files);
+    if (key !== last) addEdits(s, p.turn.files);
+    last = key;
+  }
+  return true;
+}
+
+// The same files with the same lines (a task's card shown again by a later
+// turn of it, see oneCardPerTask).
+const filesKey = files => (files || []).map(f => `${pathKey(f.path)} ${f.status} ${JSON.stringify(f.lines || [])}`).sort().join('\n');
+
+// A task can take more than one turn: background agents or commands wake the
+// agent up when they are done, and that turn's card has all of the task so
+// far. The task keeps one card: on that last turn when it changed more, else
+// on the earlier one, where the answer is.
+function oneCardPerTask(a, turn, earlier) {
+  const before = earlier.filter(t => t.gitShown && t.files?.length);
+  if (!turn?.files?.length || !before.length) return;
+  const drop = t => {
+    a.transcript.pinned(() => t.answer.querySelector(':scope > .changes')?.remove());
+    t.files = [];
+    if (a.transcript.lastFinished === t && a.transcript.lastTurn) a.transcript.lastTurn.changedFiles = 0;
+  };
+  if (filesKey(turn.files) === filesKey(before[before.length - 1].files)) {
+    drop(turn);
+    return;
+  }
+  for (const t of before) {
+    drop(t);
+    saveTurnChanges(t);
+  }
+  turn.sameTask = true;
 }
 
 function saveSession(sessionId, s) {
@@ -4939,7 +4992,10 @@ async function updateSession(a, turn) {
     if (f.from) s.paths.add(pathKey(f.from));
   }
   if (!s.paths.size) return;
-  if (!s.snap) addEdits(s, turn?.files || []);
+  // The chat's tasks (this one included) are added up again when the
+  // snapshot is gone.
+  if (s.snap && await lostSnapshot(s, a.transcript)) { /* edits from the chat */ }
+  else if (!s.snap) addEdits(s, turn?.files || []);
   else {
     // The agent's own edits, for the files another agent changed too (see
     // sessionFromSnapshot); a card saved before it kept them starts from
@@ -4951,7 +5007,12 @@ async function updateSession(a, turn) {
     if (turn) addOwn(a, s, turn);
     for (const f of turn?.files || []) if (f.ownOnly) s.shared.add(pathKey(f.path));
   }
-  if (turn?.files?.length) s.tasks.push(taskOf(a.transcript, turn));
+  // A later turn of the same task (oneCardPerTask) replaces its entry.
+  if (turn?.files?.length) {
+    const task = taskOf(a.transcript, turn);
+    if (turn.sameTask && s.tasks.length) s.tasks[s.tasks.length - 1] = { ...task, title: task.title || s.tasks[s.tasks.length - 1].title };
+    else s.tasks.push(task);
+  }
   const files = s.snap ? await sessionFromSnapshot(a, s) : await editsToFiles(a.cwd, s);
   if (!files) return;
   s.files = files;
@@ -5688,6 +5749,7 @@ window.deck.onEvent((id, msg) => {
         otherEdit: rel => editedByOther(a, rel, since),
         ownOnly: f => ownDiff(a, turns, f),
       }))
+      .then(() => oneCardPerTask(a, turn, earlier))
       .then(() => saveTurnChanges(turn))
       .then(() => updateSession(a, turn))
       .then(() => refreshHeaderIfCurrent(a.id))

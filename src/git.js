@@ -330,6 +330,9 @@ async function folderChanges(cwd, snap) {
   const parts = [];
   if (tree !== snap.tree) {
     const diff = await git(['diff', '--no-color', '--no-ext-diff', '--ignore-cr-at-eol', '--no-renames', snap.tree, tree], { gitDir: snap.dir });
+    // The snapshot's state is gone (see keepSnapshot): no comparison, rather
+    // than one that says nothing changed.
+    if (diff == null) return null;
     if (diff) parts.push(dropGitlinks(diff));
   }
   const nested = [...snap.nested];
@@ -404,6 +407,22 @@ async function changesSince(cwd, snap) {
   return repoChanges(cwd, snap);
 }
 
+// A folder snapshot's state is only in the private repository, which nothing
+// points at, so git's clean-up (gc, see folderChanges) removes it after two
+// weeks. An agent's Changes card compares with its first task's snapshot
+// for as long as the chat lives, so that one is kept with a reference.
+async function keepSnapshot(snap) {
+  if (snap?.kind !== 'folder' || !/^[0-9a-f]{40}$/.test(snap.tree || '')) return false;
+  return (await withLock(snap.dir, () => git(['update-ref', `refs/keep/${snap.tree}`, snap.tree], { gitDir: snap.dir }))) != null;
+}
+
+// false when the snapshot's state is gone (removed before keepSnapshot).
+async function snapshotKept(snap) {
+  if (snap?.kind !== 'folder') return true;
+  if (!fs.existsSync(path.join(snap.dir || '', 'HEAD'))) return false;
+  return (await git(['cat-file', '-e', `${snap.tree}^{tree}`], { gitDir: snap.dir })) != null;
+}
+
 function githubRepo(cwd) {
   return new Promise(resolve => {
     execFile('git', ['-C', cwd, 'remote', 'get-url', 'origin'], { timeout: 5000 }, (err, out) => {
@@ -413,4 +432,4 @@ function githubRepo(cwd) {
   });
 }
 
-module.exports = { snapshot, quickSnapshot, changesSince, fileAt, githubRepo };
+module.exports = { snapshot, quickSnapshot, changesSince, fileAt, githubRepo, keepSnapshot, snapshotKept };
