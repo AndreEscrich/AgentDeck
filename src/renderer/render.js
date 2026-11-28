@@ -492,9 +492,11 @@ function pmCard(href, key) {
   if (epic) setType('epic');
   const summary = el('span', 'jira-summary');
   const status = el('span', 'jira-status');
+  a.dataset.pmKey = key;
   a.append(logo, el('span', 'jira-key', key.replace(/^[A-Z][A-Z0-9]*-/, '')), summary, status);
   window.deck?.pmTask?.(key).then(task => {
     if (!task) return;
+    dropRepeatedTitle(a, task.title);
     setType(task.type || (epic ? 'epic' : 'task'));
     // A title's [Name] labels as tags, like the Tickets view.
     if (typeof ticketTitle === 'function') summary.replaceChildren(...ticketTitle(task.title).childNodes);
@@ -504,6 +506,56 @@ function pmCard(href, key) {
     a.title = `${task.type ? task.type + ' ' : ''}${key}: ${task.title}\n${task.status} · open in Tactile PM`;
   }).catch(() => {});
   return a;
+}
+
+// An agent often writes a ticket's title right after it ("M2S-4054 –
+// [Party Time] Event starts without its intro"), which the card already
+// shows: that text goes, the rest of the sentence stays.
+function dropRepeatedTitle(card, title) {
+  let next = card.nextSibling;
+  if (!title || !next) return;
+  const norm = s => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  const SEP = /^\s*(?:[–—-]|:)?\s*/;
+  // In bold or italics ("**– [Party Time] Event …**"), maybe after " – ":
+  // that element goes, with the dash before it.
+  const sepText = next.nodeType === Node.TEXT_NODE && /^\s*(?:[–—-]|:)?\s*$/.test(next.nodeValue) ? next : null;
+  const elm = sepText ? sepText.nextSibling : next;
+  if (elm?.nodeType === Node.ELEMENT_NODE && /^(STRONG|B|EM|I)$/.test(elm.tagName)
+      && norm(elm.textContent.replace(SEP, '')) === norm(title)) {
+    elm.remove();
+    if (sepText) sepText.nodeValue = ' ';
+    return;
+  }
+  if (next.nodeType !== Node.TEXT_NODE) return;
+  const text = next.nodeValue;
+  const m = /^\s*(?:[–—-]|:)\s*/.exec(text);
+  if (!m) return;
+  const rest = text.slice(m[0].length);
+  const want = norm(title);
+  // The shortest start of the rest that reads as the title (spaces may differ).
+  for (let end = 1; end <= rest.length; end++) {
+    if (norm(rest.slice(0, end)) !== want) continue;
+    const after = rest.slice(end).replace(/^["”’']/, '');
+    next.nodeValue = (/^[\s.,;:)]/.test(after) || !after ? '' : ' ') + after;
+    return;
+  }
+}
+
+// The same ticket twice in one sentence or list item ("the ticket M2S-4054
+// … in M2S: <its link>") shows as one card: the first; the text that only
+// led to the second (": ", "(", ")") goes with it.
+function dedupePmCards(root) {
+  const seen = new Map();   // block -> keys with a card in it
+  for (const card of [...root.querySelectorAll('.pm-card[data-pm-key]')]) {
+    const block = card.closest('p, li, td, th, h1, h2, h3, h4, h5, h6, blockquote') || root;
+    if (!seen.has(block)) seen.set(block, new Set());
+    const keys = seen.get(block);
+    if (!keys.has(card.dataset.pmKey)) { keys.add(card.dataset.pmKey); continue; }
+    const before = card.previousSibling, after = card.nextSibling;
+    if (before?.nodeType === Node.TEXT_NODE) before.nodeValue = before.nodeValue.replace(/\s*[:(–—-]?\s*$/, '');
+    if (after?.nodeType === Node.TEXT_NODE) after.nodeValue = after.nodeValue.replace(/^\s*\)/, '');
+    card.remove();
+  }
 }
 
 const PR_URL = /https?:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/gi;
@@ -1331,6 +1383,7 @@ function markdown(text, cwd) {
   markBeforeAfter(div);
   linkPmKeys(div);
   decorateLinks(div);
+  dedupePmCards(div);
   markFileLinks(div, cwd);
   addJsonCopy(div);
   addShellRun(div, cwd);
