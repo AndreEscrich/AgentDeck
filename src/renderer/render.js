@@ -836,6 +836,53 @@ function cortexCard(href, cx, text) {
   return a;
 }
 
+// ---------- Build server links ----------
+
+// A tactile.build link, read from the link alone:
+//   https://tactile.build/builds/<project>/<number>[/<page>]  one build
+//   https://tactile.build/builds/<project>                     a project's builds
+//   https://tactile.build/builds?revision=<rev>                the builds of a revision
+// Returns { project, key, page }, or null for other pages of the server.
+function buildOf(href) {
+  let url;
+  try { url = new URL(href); } catch { return null; }
+  if (!/^(www\.)?tactile\.build$/i.test(url.hostname)) return null;
+  const parts = url.pathname.split('/').filter(Boolean).map(p => { try { return decodeURIComponent(p); } catch { return p; } });
+  if (parts[0] !== 'builds') return null;
+  const [, project, number, ...rest] = parts;
+  const revision = url.searchParams.get('revision');
+  const branch = url.searchParams.get('branch');
+  const words = s => s.replace(/[-_]+/g, ' ').replace(/^\w/, c => c.toUpperCase());
+  if (project && /^\d+$/.test(number || '')) return { project, key: `#${number}`, page: rest.length ? words(rest.join(' · ')) : '' };
+  if (project) return { project, key: '', page: revision ? `r${revision}` : branch || 'Builds' };
+  if (revision) return { project: '', key: `r${revision}`, page: 'Builds of revision' };
+  return { project: '', key: '', page: branch ? `Builds of ${branch}` : 'Builds' };
+}
+
+const BUILD_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5z"/><path d="M2.5 5 8 8.2 13.5 5M8 8.2v6"/></svg>';
+
+// A build server link as a card, like a Jira ticket: the build box, the
+// project, the build number (or revision) and the link's own words when it
+// has them.
+function buildCard(href, b, text) {
+  const a = document.createElement('a');
+  a.className = 'build-card';
+  a.href = href;
+  const logo = el('span', 'build-logo');
+  logo.innerHTML = BUILD_ICON;
+  a.append(logo, el('span', 'build-server', 'Build'));
+  if (b.project) a.append(el('span', 'build-project', b.project));
+  if (b.key) a.append(el('span', 'build-key', b.key));
+  let named = text && text.trim() !== href && !/^https?:\/\//i.test(text.trim()) ? text.trim() : '';
+  // Words that only repeat the number ("build 7297", "#7297", "r789414") are left out.
+  const bare = s => s.toLowerCase().replace(/^(build|revision|rev)\s*/, '').replace(/^[#r]/, '');
+  if (b.key && bare(named) === bare(b.key)) named = '';
+  const title = named || (b.key && b.project && !b.page ? '' : b.page);
+  if (title) a.append(el('span', 'build-title', title));
+  a.title = `Build server${b.project ? ' · ' + b.project : ''}${b.key ? ' ' + b.key : ''}${title ? '\n' + title : ''}\nOpen in your browser`;
+  return a;
+}
+
 // ---------- Slack links ----------
 
 // What a Slack link points to, from the link alone (the app has no Slack
@@ -911,7 +958,7 @@ function slackCard(href, sl, text) {
 // links become cards with their title and state, and Slack links message cards.
 function decorateLinks(root) {
   for (const a of [...root.querySelectorAll('a[href]')]) {
-    if (a.closest('.jira-card, .gdoc-card, .github-card, .slack-card, .cortex-card')) continue;
+    if (a.closest('.jira-card, .gdoc-card, .github-card, .slack-card, .cortex-card, .build-card')) continue;
     const href = a.getAttribute('href');
     if (!/^https?:/i.test(href)) continue;
     a.target = '_blank';
@@ -926,7 +973,9 @@ function decorateLinks(root) {
     const sl = slackOf(href);
     if (sl) { a.replaceWith(slackCard(href, sl, a.textContent)); continue; }
     const cx = cortexOf(href);
-    if (cx) a.replaceWith(cortexCard(href, cx, a.textContent));
+    if (cx) { a.replaceWith(cortexCard(href, cx, a.textContent)); continue; }
+    const build = buildOf(href);
+    if (build) a.replaceWith(buildCard(href, build, a.textContent));
   }
   return root;
 }
