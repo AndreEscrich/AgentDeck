@@ -625,19 +625,41 @@ class TicketsView {
     for (const t of items) count.set(String(t.status || '').toLowerCase(), (count.get(String(t.status || '').toLowerCase()) || 0) + 1);
     const catOf = t => (t.category in { todo: 1, in_progress: 1, done: 1 } ? t.category : 'todo');
     if (part('status')) menu.append(el('div', 'tickets-status-group', 'Status'));
-    for (const [cat, label] of part('status') ? [['todo', 'To do'], ['in_progress', 'In progress'], ['done', 'Done']] : []) {
-      const names = [...known.entries()].filter(([, v]) => v.category === cat);
+    // In progress shows in two groups, like the status menu: the QA statuses
+    // (For QA, In QA) under a QA heading, the rest under In progress. Both
+    // are still the one In progress category of the filter: hiding a group
+    // hides its statuses by name.
+    const qa = name => /\bqa\b/i.test(name);
+    const groups = [
+      ['todo', 'To do', () => true],
+      ['in_progress', 'In progress', v => !qa(v.name)],
+      ['in_progress', 'QA', v => qa(v.name)],
+      ['done', 'Done', () => true],
+    ];
+    for (const [cat, label, has] of part('status') ? groups : []) {
+      const all = [...known.entries()].filter(([, v]) => v.category === cat);
+      const names = all.filter(([, v]) => has(v));
+      const split = names.length !== all.length;
+      if (split && !names.length) continue;
       const catOn = f.statusShow.has(cat);
       const shownNames = names.filter(([k]) => !f.hiddenNames.has(k));
       const full = catOn && shownNames.length === names.length;
-      const part = catOn && !full;
-      const b = el('button', `tickets-status-item tickets-check tickets-check-cat status-${cat}` + (full ? ' ticked' : part ? ' partly' : ''));
+      const partly = catOn && !full && shownNames.length > 0;
+      const b = el('button', `tickets-status-item tickets-check tickets-check-cat status-${cat}` + (full ? ' ticked' : partly ? ' partly' : ''));
       b.type = 'button';
-      b.append(el('span', 'tickets-check-box', full ? '✓' : part ? '–' : ''), el('span', null, label), el('span', 'gallery-cat-count', String(items.filter(t => catOf(t) === cat).length)));
-      b.title = full ? `Hide every ${label.toLowerCase()} status` : `Show every ${label.toLowerCase()} status`;
+      const n = split ? names.reduce((a, [k]) => a + (count.get(k) || 0), 0) : items.filter(t => catOf(t) === cat).length;
+      b.append(el('span', 'tickets-check-box', full ? '✓' : partly ? '–' : ''), el('span', null, label), el('span', 'gallery-cat-count', String(n)));
+      b.title = full ? `Hide every ${label === 'QA' ? 'QA' : label.toLowerCase()} status` : `Show every ${label === 'QA' ? 'QA' : label.toLowerCase()} status`;
+      // Every status of the category hidden: the category is off.
+      const tidy = () => { if (all.every(([o]) => f.hiddenNames.has(o))) { f.statusShow.delete(cat); for (const [o] of all) f.hiddenNames.delete(o); } };
       b.onclick = () => {
-        if (full) f.statusShow.delete(cat);
-        else { f.statusShow.add(cat); for (const [k] of names) f.hiddenNames.delete(k); }
+        if (full) {
+          if (split) { for (const [k] of names) f.hiddenNames.add(k); tidy(); } else f.statusShow.delete(cat);
+        } else {
+          // The category was off: the other group of it stays hidden.
+          if (!catOn) { f.statusShow.add(cat); for (const [o] of all) f.hiddenNames.add(o); }
+          for (const [k] of names) f.hiddenNames.delete(k);
+        }
         this.saveStatusFilter(f);
         redo();
       };
@@ -646,19 +668,18 @@ class TicketsView {
       if (names.length < 2) continue;
       for (const [k, v] of names) {
         const on = catOn && !f.hiddenNames.has(k);
-        const n = count.get(k) || 0;
-        const row = el('button', `tickets-status-item tickets-check tickets-check-name status-${cat}` + (on ? ' ticked' : '') + (n ? '' : ' none-here'));
+        const c = count.get(k) || 0;
+        const row = el('button', `tickets-status-item tickets-check tickets-check-name status-${cat}` + (on ? ' ticked' : '') + (c ? '' : ' none-here'));
         row.type = 'button';
-        row.append(el('span', 'tickets-check-box', on ? '✓' : ''), el('span', null, v.name), el('span', 'gallery-cat-count', n ? String(n) : ''));
+        row.append(el('span', 'tickets-check-box', on ? '✓' : ''), el('span', null, v.name), el('span', 'gallery-cat-count', c ? String(c) : ''));
         row.onclick = () => {
           if (!catOn) {
-            // The group was hidden: show just this one of it.
+            // The category was hidden: show just this one of it.
             f.statusShow.add(cat);
-            for (const [o] of names) if (o !== k) f.hiddenNames.add(o); else f.hiddenNames.delete(o);
+            for (const [o] of all) if (o !== k) f.hiddenNames.add(o); else f.hiddenNames.delete(o);
           } else if (on) f.hiddenNames.add(k);
           else f.hiddenNames.delete(k);
-          // Every status of the group hidden: the group is off.
-          if (names.every(([o]) => f.hiddenNames.has(o))) { f.statusShow.delete(cat); for (const [o] of names) f.hiddenNames.delete(o); }
+          tidy();
           this.saveStatusFilter(f);
           redo();
         };
