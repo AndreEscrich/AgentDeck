@@ -19,14 +19,16 @@
   const PRIORITIES = ['Critical', 'Highest', 'High', 'Medium', 'Low', 'Lowest'];
   const POINTS = [1, 2, 3, 5, 8, 13, 21];
   const up = d => `<path d="${d}" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
+  // Each priority its own colour, from hot to cold: deep red, red-orange,
+  // orange, yellow, blue, grey-blue.
   const PRIORITY_ICONS = {
     // Critical: a filled red circle with "!" (Highest is the double arrow).
-    Critical: ['#e5493a', '<circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M12 6.5v7" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><circle cx="12" cy="17.3" r="1.6" fill="#fff"/>'],
-    Highest: ['#e5493a', up('M6 11l6-5 6 5') + up('M6 17l6-5 6 5')],
-    High: ['#e5493a', up('M6 15l6-6 6 6')],
-    Medium: ['#f0a030', up('M6 10h12') + up('M6 15h12')],
-    Low: ['#4c9aff', up('M6 9l6 6 6-6')],
-    Lowest: ['#4c9aff', up('M6 7l6 5 6-5') + up('M6 13l6 5 6-5')],
+    Critical: ['#d8243c', '<circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M12 6.5v7" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><circle cx="12" cy="17.3" r="1.6" fill="#fff"/>'],
+    Highest: ['#f0533a', up('M6 11l6-5 6 5') + up('M6 17l6-5 6 5')],
+    High: ['#f5893a', up('M6 15l6-6 6 6')],
+    Medium: ['#e6be3a', up('M6 10h12') + up('M6 15h12')],
+    Low: ['#5aa9f0', up('M6 9l6 6 6-6')],
+    Lowest: ['#8590b4', up('M6 7l6 5 6-5') + up('M6 13l6 5 6-5')],
   };
   const FILE = '<svg width="14" height="14" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/><path d="M14 3v4h4" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>';
 
