@@ -492,9 +492,11 @@ function pmCard(href, key) {
   if (epic) setType('epic');
   const summary = el('span', 'jira-summary');
   const status = el('span', 'jira-status');
+  a.dataset.pmKey = key;
   a.append(logo, el('span', 'jira-key', key.replace(/^[A-Z][A-Z0-9]*-/, '')), summary, status);
   window.deck?.pmTask?.(key).then(task => {
     if (!task) return;
+    dropRepeatedTitle(a, task.title);
     setType(task.type || (epic ? 'epic' : 'task'));
     // A title's [Name] labels as tags, like the Tickets view.
     if (typeof ticketTitle === 'function') summary.replaceChildren(...ticketTitle(task.title).childNodes);
@@ -504,6 +506,56 @@ function pmCard(href, key) {
     a.title = `${task.type ? task.type + ' ' : ''}${key}: ${task.title}\n${task.status} · open in Tactile PM`;
   }).catch(() => {});
   return a;
+}
+
+// An agent often writes a ticket's title right after it ("M2S-4054 –
+// [Party Time] Event starts without its intro"), which the card already
+// shows: that text goes, the rest of the sentence stays.
+function dropRepeatedTitle(card, title) {
+  let next = card.nextSibling;
+  if (!title || !next) return;
+  const norm = s => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  const SEP = /^\s*(?:[–—-]|:)?\s*/;
+  // In bold or italics ("**– [Party Time] Event …**"), maybe after " – ":
+  // that element goes, with the dash before it.
+  const sepText = next.nodeType === Node.TEXT_NODE && /^\s*(?:[–—-]|:)?\s*$/.test(next.nodeValue) ? next : null;
+  const elm = sepText ? sepText.nextSibling : next;
+  if (elm?.nodeType === Node.ELEMENT_NODE && /^(STRONG|B|EM|I)$/.test(elm.tagName)
+      && norm(elm.textContent.replace(SEP, '')) === norm(title)) {
+    elm.remove();
+    if (sepText) sepText.nodeValue = ' ';
+    return;
+  }
+  if (next.nodeType !== Node.TEXT_NODE) return;
+  const text = next.nodeValue;
+  const m = /^\s*(?:[–—-]|:)\s*/.exec(text);
+  if (!m) return;
+  const rest = text.slice(m[0].length);
+  const want = norm(title);
+  // The shortest start of the rest that reads as the title (spaces may differ).
+  for (let end = 1; end <= rest.length; end++) {
+    if (norm(rest.slice(0, end)) !== want) continue;
+    const after = rest.slice(end).replace(/^["”’']/, '');
+    next.nodeValue = (/^[\s.,;:)]/.test(after) || !after ? '' : ' ') + after;
+    return;
+  }
+}
+
+// The same ticket twice in one sentence or list item ("the ticket M2S-4054
+// … in M2S: <its link>") shows as one card: the first; the text that only
+// led to the second (": ", "(", ")") goes with it.
+function dedupePmCards(root) {
+  const seen = new Map();   // block -> keys with a card in it
+  for (const card of [...root.querySelectorAll('.pm-card[data-pm-key]')]) {
+    const block = card.closest('p, li, td, th, h1, h2, h3, h4, h5, h6, blockquote') || root;
+    if (!seen.has(block)) seen.set(block, new Set());
+    const keys = seen.get(block);
+    if (!keys.has(card.dataset.pmKey)) { keys.add(card.dataset.pmKey); continue; }
+    const before = card.previousSibling, after = card.nextSibling;
+    if (before?.nodeType === Node.TEXT_NODE) before.nodeValue = before.nodeValue.replace(/\s*[:(–—-]?\s*$/, '');
+    if (after?.nodeType === Node.TEXT_NODE) after.nodeValue = after.nodeValue.replace(/^\s*\)/, '');
+    card.remove();
+  }
 }
 
 const PR_URL = /https?:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/gi;
@@ -784,6 +836,53 @@ function cortexCard(href, cx, text) {
   return a;
 }
 
+// ---------- Build server links ----------
+
+// A tactile.build link, read from the link alone:
+//   https://tactile.build/builds/<project>/<number>[/<page>]  one build
+//   https://tactile.build/builds/<project>                     a project's builds
+//   https://tactile.build/builds?revision=<rev>                the builds of a revision
+// Returns { project, key, page }, or null for other pages of the server.
+function buildOf(href) {
+  let url;
+  try { url = new URL(href); } catch { return null; }
+  if (!/^(www\.)?tactile\.build$/i.test(url.hostname)) return null;
+  const parts = url.pathname.split('/').filter(Boolean).map(p => { try { return decodeURIComponent(p); } catch { return p; } });
+  if (parts[0] !== 'builds') return null;
+  const [, project, number, ...rest] = parts;
+  const revision = url.searchParams.get('revision');
+  const branch = url.searchParams.get('branch');
+  const words = s => s.replace(/[-_]+/g, ' ').replace(/^\w/, c => c.toUpperCase());
+  if (project && /^\d+$/.test(number || '')) return { project, key: `#${number}`, page: rest.length ? words(rest.join(' · ')) : '' };
+  if (project) return { project, key: '', page: revision ? `r${revision}` : branch || 'Builds' };
+  if (revision) return { project: '', key: `r${revision}`, page: 'Builds of revision' };
+  return { project: '', key: '', page: branch ? `Builds of ${branch}` : 'Builds' };
+}
+
+const BUILD_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5z"/><path d="M2.5 5 8 8.2 13.5 5M8 8.2v6"/></svg>';
+
+// A build server link as a card, like a Jira ticket: the build box, the
+// project, the build number (or revision) and the link's own words when it
+// has them.
+function buildCard(href, b, text) {
+  const a = document.createElement('a');
+  a.className = 'build-card';
+  a.href = href;
+  const logo = el('span', 'build-logo');
+  logo.innerHTML = BUILD_ICON;
+  a.append(logo, el('span', 'build-server', 'Build'));
+  if (b.project) a.append(el('span', 'build-project', b.project));
+  if (b.key) a.append(el('span', 'build-key', b.key));
+  let named = text && text.trim() !== href && !/^https?:\/\//i.test(text.trim()) ? text.trim() : '';
+  // Words that only repeat the number ("build 7297", "#7297", "r789414") are left out.
+  const bare = s => s.toLowerCase().replace(/^(build|revision|rev)\s*/, '').replace(/^[#r]/, '');
+  if (b.key && bare(named) === bare(b.key)) named = '';
+  const title = named || (b.key && b.project && !b.page ? '' : b.page);
+  if (title) a.append(el('span', 'build-title', title));
+  a.title = `Build server${b.project ? ' · ' + b.project : ''}${b.key ? ' ' + b.key : ''}${title ? '\n' + title : ''}\nOpen in your browser`;
+  return a;
+}
+
 // ---------- Slack links ----------
 
 // What a Slack link points to, from the link alone (the app has no Slack
@@ -859,7 +958,7 @@ function slackCard(href, sl, text) {
 // links become cards with their title and state, and Slack links message cards.
 function decorateLinks(root) {
   for (const a of [...root.querySelectorAll('a[href]')]) {
-    if (a.closest('.jira-card, .gdoc-card, .github-card, .slack-card, .cortex-card')) continue;
+    if (a.closest('.jira-card, .gdoc-card, .github-card, .slack-card, .cortex-card, .build-card')) continue;
     const href = a.getAttribute('href');
     if (!/^https?:/i.test(href)) continue;
     a.target = '_blank';
@@ -874,7 +973,9 @@ function decorateLinks(root) {
     const sl = slackOf(href);
     if (sl) { a.replaceWith(slackCard(href, sl, a.textContent)); continue; }
     const cx = cortexOf(href);
-    if (cx) a.replaceWith(cortexCard(href, cx, a.textContent));
+    if (cx) { a.replaceWith(cortexCard(href, cx, a.textContent)); continue; }
+    const build = buildOf(href);
+    if (build) a.replaceWith(buildCard(href, build, a.textContent));
   }
   return root;
 }
@@ -1331,6 +1432,7 @@ function markdown(text, cwd) {
   markBeforeAfter(div);
   linkPmKeys(div);
   decorateLinks(div);
+  dedupePmCards(div);
   markFileLinks(div, cwd);
   addJsonCopy(div);
   addShellRun(div, cwd);

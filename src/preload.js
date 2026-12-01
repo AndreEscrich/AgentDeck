@@ -64,6 +64,8 @@ contextBridge.exposeInMainWorld('deck', {
   gitSnapshot: cwd => ipcRenderer.invoke('git:snapshot', cwd),
   gitQuickSnapshot: cwd => ipcRenderer.invoke('git:quickSnapshot', cwd),
   gitChanges: (cwd, snap) => ipcRenderer.invoke('git:changes', cwd, snap),
+  gitKeepSnapshot: snap => ipcRenderer.invoke('git:keepSnapshot', snap),
+  gitSnapshotKept: snap => ipcRenderer.invoke('git:snapshotKept', snap),
   githubRepo: cwd => ipcRenderer.invoke('git:githubRepo', cwd),
   subagentEvidence: (sessionId, since) => ipcRenderer.invoke('subagents:evidence', sessionId, since),
   undoFile: (cwd, file, snap) => ipcRenderer.invoke('files:undo', cwd, file, snap),
