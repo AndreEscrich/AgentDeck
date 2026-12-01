@@ -2584,8 +2584,8 @@ button.tickets-status.saving { opacity: 0.6; cursor: progress; }
 .tickets-table .col-priority { width: 84px; text-align: center; }
 .tickets-table td.col-priority .tp-priority { vertical-align: middle; }
 .tickets-prio { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: none; cursor: pointer; vertical-align: middle; }
-.tickets-table td.col-priority { cursor: pointer; }
-.tickets-table td.col-priority:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.tickets-table td.col-priority, .tickets-table td.col-status:has(.tickets-status) { cursor: pointer; }
+.tickets-table td.col-priority:hover, .tickets-table td.col-status:has(.tickets-status):hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
 .tickets-table td.col-priority:hover .tickets-prio { border-color: var(--border); }
 .tickets-prio.saving { opacity: 0.5; }
 .tickets-table .col-epic { width: 120px; color: var(--text-dim); }

@@ -284,6 +284,16 @@ class TicketsView {
     this.bodyEl = body;
     this.listBox = el('section', 'tickets-list scroll');
     titleExpander(this.listBox);
+    // A click anywhere in a Status or Prio cell opens its menu, not just a
+    // click on the button in it.
+    this.listBox.addEventListener('click', e => {
+      const td = e.target.closest?.('td.col-status, td.col-priority');
+      if (!td || e.target.closest('button, a')) return;
+      const b = td.querySelector('button.tickets-status, .tickets-prio');
+      if (!b || b.closest('.tickets-status-menu')) return;
+      e.stopPropagation();
+      b.click();
+    });
     this.detail = el('section', 'tickets-detail scroll');
     // Behind the details: dims the table, and a click on it closes them.
     this.backdrop = el('div', 'tickets-backdrop');
@@ -890,13 +900,6 @@ class TicketsView {
     return TICKET_COLUMNS.filter(c => !(['sprint', 'assignee'].includes(c[0]) && this.list === 'sprint') && !(c[0] === 'sprint' && this.list === 'review') && !(c[0] === 'priority' && this.list !== 'sprint'));
   }
 
-  // The whole Prio cell opens the priorities, not just its icon.
-  prioCell(td) {
-    td.onclick = e => { if (!e.target.closest('.tickets-prio')) { e.stopPropagation(); td.querySelector('.tickets-prio')?.click(); } };
-    td.title = td.querySelector('.tickets-prio')?.title || '';
-    return td;
-  }
-
   // The small robot-head button after a key: starts an agent on the ticket.
   // The row wraps into its key, the view goes to the Hub, and the ticket
   // flies into the message box (app.js onStart). Always in view.
@@ -964,7 +967,7 @@ class TicketsView {
       key,
       title,
       cell('col-status', was?.status !== undefined ? this.morph(status, this.oldStatus(was)) : status));
-    if (this.list === 'sprint') tr.insertBefore(this.prioCell(cell('col-priority', this.priorityPicker(t))), tr.querySelector('.col-status'));
+    if (this.list === 'sprint') tr.insertBefore(cell('col-priority', this.priorityPicker(t)), tr.querySelector('.col-status'));
     if (this.list !== 'sprint') {
       const who = personLabel(t.assignee);
       const whoWas = was?.assignee !== undefined ? personLabel(was.assignee) : null;
@@ -974,7 +977,7 @@ class TicketsView {
     }
     tr.title = story ? `${t.title}\n(the title opens the ticket; the rest of the row shows or hides the subtasks)` : t.title;
     if (t.viaSubtask) tr.title = `${t.title}\n${t.assignee ? t.assignee + ' has this story' : 'Nobody has this story'}; it is here because you have a subtask in it, shown below it.`;
-    if (story) tr.onclick = e => { if (!e.target.closest('a, button')) this.toggleSubs(t); };
+    if (story) tr.onclick = e => { if (!e.target.closest('a, button, td.col-status, td.col-priority')) this.toggleSubs(t); };
     return tr;
   }
 
@@ -1009,7 +1012,7 @@ class TicketsView {
         cell('col-key', icon, keyBtn, ...(this.list === 'review' ? [] : [this.agentButton({ ...s, parentKey: parent.key })])),
         (() => { const x = ticketTitle(s.title, 'tickets-sub-title tickets-title-link'); x.onclick = e => { e.stopPropagation(); this.select({ ...s, type: 'Subtask', parentKey: parent.key }); }; s._was = this.changesOf(s); return cell('col-title', s._was?.title !== undefined ? this.morph(x, ticketTitle(s._was.title, 'tickets-sub-title tickets-title-link')) : x); })(),
         cell('col-status', s._was?.status !== undefined ? this.morph(this.statusButton(s), this.oldStatus(s._was)) : this.statusButton(s)));
-      if (this.list === 'sprint') tr.insertBefore(this.prioCell(cell('col-priority', this.priorityPicker({ ...s, type: 'Subtask', parentKey: parent.key }))), tr.querySelector('.col-status'));
+      if (this.list === 'sprint') tr.insertBefore(cell('col-priority', this.priorityPicker({ ...s, type: 'Subtask', parentKey: parent.key })), tr.querySelector('.col-status'));
       if (this.list !== 'sprint') {
         tr.insertBefore(cell('col-assignee', personLabel(s.assignee, '')), tr.querySelector('.col-status'));
         if (this.list !== 'review') tr.append(cell('col-sprint'));
@@ -1156,11 +1159,19 @@ class TicketsView {
         menu.append(el('div', 'tickets-status-from', `From ${t.status} to:`));
         if (!list.length) menu.append(el('div', 'gallery-note', 'PM\'s workflow allows no other status from here.'));
       }
-      const names = { todo: 'To do', in_progress: 'In progress', done: 'Done' };
-      for (const cat of ['todo', 'in_progress', 'done']) {
-        const group = list.filter(s => s.category === cat);
+      // In progress splits in two: the QA statuses (For QA, In QA) under a
+      // heading of their own, apart from In Progress and Prepare for Trunk.
+      const qa = s => /\bqa\b/i.test(s.name);
+      const groups = [
+        ['To do', s => s.category === 'todo'],
+        ['In progress', s => s.category === 'in_progress' && !qa(s)],
+        ['QA', s => s.category === 'in_progress' && qa(s)],
+        ['Done', s => s.category === 'done'],
+      ];
+      for (const [label, has] of groups) {
+        const group = list.filter(has);
         if (!group.length) continue;
-        menu.append(el('div', 'tickets-status-group', names[cat]));
+        menu.append(el('div', 'tickets-status-group', label));
         for (const st of group) {
           const item = el('button', 'tickets-status-item' + (st.id === t.statusId || (!t.statusId && st.name === t.status) ? ' on' : ''));
           item.type = 'button';
