@@ -890,6 +890,13 @@ class TicketsView {
     return TICKET_COLUMNS.filter(c => !(['sprint', 'assignee'].includes(c[0]) && this.list === 'sprint') && !(c[0] === 'sprint' && this.list === 'review') && !(c[0] === 'priority' && this.list !== 'sprint'));
   }
 
+  // The whole Prio cell opens the priorities, not just its icon.
+  prioCell(td) {
+    td.onclick = e => { if (!e.target.closest('.tickets-prio')) { e.stopPropagation(); td.querySelector('.tickets-prio')?.click(); } };
+    td.title = td.querySelector('.tickets-prio')?.title || '';
+    return td;
+  }
+
   // The small robot-head button after a key: starts an agent on the ticket.
   // The row wraps into its key, the view goes to the Hub, and the ticket
   // flies into the message box (app.js onStart). Always in view.
@@ -957,7 +964,7 @@ class TicketsView {
       key,
       title,
       cell('col-status', was?.status !== undefined ? this.morph(status, this.oldStatus(was)) : status));
-    if (this.list === 'sprint') tr.insertBefore(cell('col-priority', this.priorityPicker(t)), tr.querySelector('.col-status'));
+    if (this.list === 'sprint') tr.insertBefore(this.prioCell(cell('col-priority', this.priorityPicker(t))), tr.querySelector('.col-status'));
     if (this.list !== 'sprint') {
       const who = personLabel(t.assignee);
       const whoWas = was?.assignee !== undefined ? personLabel(was.assignee) : null;
@@ -1002,7 +1009,7 @@ class TicketsView {
         cell('col-key', icon, keyBtn, ...(this.list === 'review' ? [] : [this.agentButton({ ...s, parentKey: parent.key })])),
         (() => { const x = ticketTitle(s.title, 'tickets-sub-title tickets-title-link'); x.onclick = e => { e.stopPropagation(); this.select({ ...s, type: 'Subtask', parentKey: parent.key }); }; s._was = this.changesOf(s); return cell('col-title', s._was?.title !== undefined ? this.morph(x, ticketTitle(s._was.title, 'tickets-sub-title tickets-title-link')) : x); })(),
         cell('col-status', s._was?.status !== undefined ? this.morph(this.statusButton(s), this.oldStatus(s._was)) : this.statusButton(s)));
-      if (this.list === 'sprint') tr.insertBefore(cell('col-priority', this.priorityPicker({ ...s, type: 'Subtask', parentKey: parent.key })), tr.querySelector('.col-status'));
+      if (this.list === 'sprint') tr.insertBefore(this.prioCell(cell('col-priority', this.priorityPicker({ ...s, type: 'Subtask', parentKey: parent.key }))), tr.querySelector('.col-status'));
       if (this.list !== 'sprint') {
         tr.insertBefore(cell('col-assignee', personLabel(s.assignee, '')), tr.querySelector('.col-status'));
         if (this.list !== 'review') tr.append(cell('col-sprint'));
