@@ -2569,6 +2569,18 @@ button.tickets-status.saving { opacity: 0.6; cursor: progress; }
 .tickets-status-item.on::after { content: '✓'; margin-left: auto; padding-left: 10px; color: var(--accent); font-size: 12px; }
 .tickets-status-menu .gallery-note, .tickets-status-menu .tickets-error { padding: 8px 10px; }
 .tickets-table .col-status { width: 160px; }
+/* A cut-off title, shown whole over its cell on hover (titleExpander). */
+.ticket-title-pop { position: fixed; z-index: 60; box-sizing: border-box; padding: 6px 10px 8px; pointer-events: none;
+  font-size: 13px; line-height: 1.5; color: var(--text); white-space: normal; overflow-wrap: anywhere;
+  background: var(--bg-panel); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); border-radius: 8px;
+  box-shadow: 0 0 0 rgba(0, 0, 0, 0); opacity: 0.6;
+  clip-path: inset(0 var(--from-r, 0) var(--from-b, 0) 0 round 6px);
+  transition: clip-path 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.2s ease, opacity 0.12s ease; }
+.ticket-title-pop.open { opacity: 1; clip-path: inset(-20px -20px -30px -20px round 8px); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3); }
+.ticket-title-pop.done { color: var(--text-dim); }
+.ticket-title-pop .tickets-via { margin-right: 6px; }
+.ticket-title-pop .person-avatar, .ticket-title-pop > .avatar { vertical-align: middle; margin-right: 6px; }
+@media (prefers-reduced-motion: reduce) { .ticket-title-pop { transition: none; } }
 .tickets-table .col-priority { width: 84px; text-align: center; }
 .tickets-table td.col-priority .tp-priority { vertical-align: middle; }
 .tickets-table .col-epic { width: 120px; color: var(--text-dim); }

@@ -66,6 +66,56 @@ function titleContext(title) {
   return m ? [...m[1].matchAll(/\[([^\[\]]+)\]/g)].map(x => x[1].trim()).join(' ') : '';
 }
 
+// A title cut off with "…": when the mouse rests on its cell, a panel opens
+// over the cell and grows down and right to show the whole title, wrapped.
+// The panel ignores the mouse, so a click still lands on the title below.
+// It closes when the mouse leaves the cell, on a click, a scroll, or when the
+// list draws again.
+function titleExpander(box) {
+  let cell = null, pop = null, timer = 0, watch = 0, tip = null;
+  const hide = () => {
+    clearTimeout(timer); clearInterval(watch);
+    if (tip) { tip.el.title = tip.text; tip = null; }
+    if (pop) { const p = pop; pop = null; p.classList.remove('open'); setTimeout(() => p.remove(), 160); }
+    cell = null;
+  };
+  const show = td => {
+    const r = td.getBoundingClientRect();
+    if (!r.width || !td.isConnected) return;
+    const p = el('div', 'ticket-title-pop');
+    for (const k of td.childNodes) p.append(k.cloneNode(true));
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - 8 - Math.max(r.width, 260)));
+    p.style.left = left + 'px';
+    p.style.top = r.top + 'px';
+    p.style.width = Math.max(r.width, Math.min(560, window.innerWidth - left - 16)) + 'px';
+    if (td.closest('tr')?.classList.contains('done')) p.classList.add('done');
+    document.body.append(p);
+    // Above the window's bottom edge, and starting as the cell's own size.
+    const h = p.offsetHeight;
+    if (r.top + h > window.innerHeight - 8) p.style.top = Math.max(8, window.innerHeight - 8 - h) + 'px';
+    p.style.setProperty('--from-r', Math.max(0, p.offsetWidth - r.width) + 'px');
+    p.style.setProperty('--from-b', Math.max(0, h - r.height) + 'px');
+    // The row's own tooltip would cover the panel: away while it is open.
+    const tr = td.closest('[title]');
+    if (tr) { tip = { el: tr, text: tr.title }; tr.removeAttribute('title'); }
+    pop = p;
+    requestAnimationFrame(() => requestAnimationFrame(() => p.classList.add('open')));
+    watch = setInterval(() => { if (!td.isConnected) hide(); }, 200);
+  };
+  box.addEventListener('mouseover', e => {
+    const td = e.target.closest?.('td.col-title');
+    if (td === cell) return;
+    hide();
+    if (!td || !box.contains(td) || td.scrollWidth <= td.clientWidth + 1) return;
+    cell = td;
+    timer = setTimeout(() => { if (cell === td) show(td); }, 220);
+  });
+  box.addEventListener('mouseout', e => { if (cell && !cell.contains(e.relatedTarget)) hide(); });
+  box.addEventListener('mousedown', hide);
+  box.addEventListener('scroll', hide, true);
+  window.addEventListener('blur', hide);
+}
+
 function typeIcon(type) {
   const span = el('span', 'tickets-type-icon');
   span.innerHTML = TYPE_ICONS[(type || '').toLowerCase()] || TYPE_ICONS.task;
@@ -221,6 +271,7 @@ class TicketsView {
     const body = el('div', 'tickets-body');
     this.bodyEl = body;
     this.listBox = el('section', 'tickets-list scroll');
+    titleExpander(this.listBox);
     this.detail = el('section', 'tickets-detail scroll');
     // Behind the details: dims the table, and a click on it closes them.
     this.backdrop = el('div', 'tickets-backdrop');
