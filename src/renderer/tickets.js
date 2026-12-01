@@ -30,6 +30,8 @@ const TICKET_COLUMNS = [
   ['key', 'Key', t => t.seq],
   ['title', 'Title', t => t.title.toLowerCase()],
   ['assignee', 'Assignee', t => (t.assignee || '\uffff').toLowerCase()],
+  // Highest first when sorted up; none last.
+  ['priority', 'Prio', t => { const i = ['Critical', 'Highest', 'High', 'Medium', 'Low', 'Lowest'].indexOf(t.priority); return i < 0 ? 9 : i; }],
   ['status', 'Status', t => `${CATEGORY_ORDER[t.category] ?? 1}${t.status}`],
   ['sprint', 'Sprint', t => t.sprint.toLowerCase()],
 ];
@@ -821,7 +823,8 @@ class TicketsView {
 
   // This sprint's list needs no Sprint column: every ticket is in it.
   columns() {
-    return TICKET_COLUMNS.filter(c => !(['sprint', 'assignee'].includes(c[0]) && this.list === 'sprint') && !(c[0] === 'sprint' && this.list === 'review'));
+    // Priority: only on Sprint (your own tickets).
+    return TICKET_COLUMNS.filter(c => !(['sprint', 'assignee'].includes(c[0]) && this.list === 'sprint') && !(c[0] === 'sprint' && this.list === 'review') && !(c[0] === 'priority' && this.list !== 'sprint'));
   }
 
   // The small robot-head button after a key: starts an agent on the ticket.
@@ -891,6 +894,7 @@ class TicketsView {
       key,
       title,
       cell('col-status', was?.status !== undefined ? this.morph(status, this.oldStatus(was)) : status));
+    if (this.list === 'sprint') tr.insertBefore(cell('col-priority', this.priorityIcon(t.priority)), tr.querySelector('.col-status'));
     if (this.list !== 'sprint') {
       const who = personLabel(t.assignee);
       const whoWas = was?.assignee !== undefined ? personLabel(was.assignee) : null;
@@ -935,6 +939,7 @@ class TicketsView {
         cell('col-key', icon, keyBtn, ...(this.list === 'review' ? [] : [this.agentButton({ ...s, parentKey: parent.key })])),
         (() => { const x = ticketTitle(s.title, 'tickets-sub-title tickets-title-link'); x.onclick = e => { e.stopPropagation(); this.select({ ...s, type: 'Subtask', parentKey: parent.key }); }; s._was = this.changesOf(s); return cell('col-title', s._was?.title !== undefined ? this.morph(x, ticketTitle(s._was.title, 'tickets-sub-title tickets-title-link')) : x); })(),
         cell('col-status', s._was?.status !== undefined ? this.morph(this.statusButton(s), this.oldStatus(s._was)) : this.statusButton(s)));
+      if (this.list === 'sprint') tr.insertBefore(cell('col-priority', this.priorityIcon(s.priority)), tr.querySelector('.col-status'));
       if (this.list !== 'sprint') {
         tr.insertBefore(cell('col-assignee', personLabel(s.assignee, '')), tr.querySelector('.col-status'));
         if (this.list !== 'review') tr.append(cell('col-sprint'));

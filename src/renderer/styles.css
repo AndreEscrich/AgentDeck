@@ -2569,6 +2569,8 @@ button.tickets-status.saving { opacity: 0.6; cursor: progress; }
 .tickets-status-item.on::after { content: '✓'; margin-left: auto; padding-left: 10px; color: var(--accent); font-size: 12px; }
 .tickets-status-menu .gallery-note, .tickets-status-menu .tickets-error { padding: 8px 10px; }
 .tickets-table .col-status { width: 160px; }
+.tickets-table .col-priority { width: 84px; text-align: center; }
+.tickets-table td.col-priority .tp-priority { vertical-align: middle; }
 .tickets-table .col-epic { width: 120px; color: var(--text-dim); }
 .tickets-table .col-sprint { width: 140px; color: var(--text-dim); }
 .tickets-table .tickets-group td { padding: 12px 10px 4px; border-bottom: none; background: none !important; cursor: pointer; font-size: 11.5px; color: var(--text-faint); }

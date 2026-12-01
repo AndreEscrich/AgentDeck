@@ -37,6 +37,7 @@
     span.title = p ? `Priority: ${p}` : 'No priority';
     return span;
   }
+  P.priorityIcon = priorityIcon;   // the Sprint list's Prio column (tickets.js)
   const avatar = personAvatar;   // tickets.js
   function minutesText(m) {
     if (!m) return '';
