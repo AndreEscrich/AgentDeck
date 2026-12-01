@@ -45,17 +45,15 @@ svn log "$(svn info --show-item url | sed -E 's#/Unity$##')" -l 15 -v --search <
 
 ## 3. Make sure the builds exist
 
-The comment links to `https://tactile.build/builds?revision=<REV>`, so that page must have builds for the revision. Use the Tactile build server through the `build-server` skill (its `bs-api` script; read that skill first, and always pipe listings through its formatters):
+The comment links to `https://tactile.build/builds?revision=<REV>`, so that page must have builds for the revision. Do this step every time, before you post the comment. Use the **Tactile build server connector** (its MCP tools `check-access`, `list-projects`, `list-builds`, `preview-trigger-build` and `trigger-build`; when they are deferred, load them with ToolSearch, for example `select:` with their full names, or search for `trigger-build`):
 
-1. **Find the build server project** for this working copy: list the projects with the `list-projects` skill and pick the one whose SVN or git address matches this working copy's repository (`svn info --show-item repos-root-url`, or `git remote get-url origin`). The **branch** is the working copy's branch as the build server names it (`trunk`, or the folder name under `branches/`).
-2. **Look for builds of the revision:** `GET /builds?projectName=<PROJECT>&revision=<REV>`. If there are builds that are queued, running or finished, use them and don't start new ones.
-3. **If there are none, start them:** `POST /builds` with one inhouse build per platform the project builds (normally Android and iOS):
-   ```json
-   [{ "projectName": "<PROJECT>", "branch": "<BRANCH>", "revision": "<REV>", "platform": "android", "kind": "build", "type": "inhouse" },
-    { "projectName": "<PROJECT>", "branch": "<BRANCH>", "revision": "<REV>", "platform": "ios", "kind": "build", "type": "inhouse" }]
-   ```
+1. **Find the build server project** for this working copy with `list-projects`: the one whose SVN or git address matches this working copy's repository (`svn info --show-item repos-root-url`, or `git remote get-url origin`). Project names are PascalCase, for example `MergeTavern`. The **branch** is the working copy's branch as the build server names it (`trunk`, or the folder name under `branches/`).
+2. **Look for builds of the revision:** `list-builds` with `projectName` and `branch`, and look for rows whose `revision` is `<REV>`. If there are builds that are queued, running or finished, use them and don't start new ones.
+3. **If there are none, start them:** one inhouse build per platform the project builds (normally Android and iOS). For each platform, call `preview-trigger-build` with `projectName`, `branch`, `revision`, `platform` (`android` or `ios`), `kind: "build"` and `type: "inhouse"`, check that it matches exactly one configuration (for example "Android Inhouse"), then call `trigger-build` with what the preview says (`revision`, `buildConfigFileName`, `buildConfigId`).
    Start them only once per revision, and only inhouse builds: never release builds, store uploads or other projects.
-4. Tell me **outside** the comment which builds you started (number, platform, link) or found, and any problem: the build server refused (no access, unknown project or branch), a build failed, or `~/.tactile_env` is missing (then follow the `build-server` skill's setup steps and don't start builds). Don't put build statuses in the comment itself; the link stays in the comment either way.
+4. Tell me **outside** the comment which builds you started (number, platform, link) or found, and any problem: no access (run `check-access`), unknown project or branch, or a failed build. Don't put build statuses in the comment itself; the link stays in the comment either way.
+
+When the connector is not available in this session, use the `build-server` skill's `bs-api` script instead (read that skill first, and always pipe listings through its formatters): `GET /builds?projectName=<PROJECT>&revision=<REV>`, and `POST /builds` with `[{ "projectName", "branch", "revision", "platform": "android", "kind": "build", "type": "inhouse" }, { ... "platform": "ios" ... }]`. If neither works, still post the comment with the link and tell me the builds were not started and why.
 
 ## 4. Write the comment
 
