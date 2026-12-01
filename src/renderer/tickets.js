@@ -116,6 +116,18 @@ function titleExpander(box) {
   window.addEventListener('blur', hide);
 }
 
+// The statuses the menus offer, in this order. PM has more (In QA, Needs
+// Fixes, Live…): other teams set those on PM's website, and a ticket that
+// has one still shows it as it is, but the status menu does not offer them,
+// and the filter lists them only when a ticket in the list has one.
+// A project with none of these names keeps all of its statuses.
+const STATUS_CHOICES = ['To Do', 'In Progress', 'For QA (Branch)', 'For QA (Trunk)', 'In QA (Branch)', 'In QA (Trunk)', 'Prepare for Trunk', 'Done'];
+function statusChoices(list) {
+  const rank = s => STATUS_CHOICES.findIndex(n => n.toLowerCase() === String(s.name || '').trim().toLowerCase());
+  const ours = (list || []).filter(s => rank(s) >= 0);
+  return ours.length ? ours.sort((a, b) => rank(a) - rank(b)) : (list || []);
+}
+
 function typeIcon(type) {
   const span = el('span', 'tickets-type-icon');
   span.innerHTML = TYPE_ICONS[(type || '').toLowerCase()] || TYPE_ICONS.task;
@@ -543,7 +555,7 @@ class TicketsView {
     const projects = new Set(items.map(t => t.project || String(t.key || '').split('-')[0]).filter(Boolean));
     for (const p of projects) {
       const list = this.statusLists.get(p);
-      if (list) for (const st of list) out.set(st.name.toLowerCase(), { name: st.name, category: st.category });
+      if (list) for (const st of statusChoices(list)) out.set(st.name.toLowerCase(), { name: st.name, category: st.category });
       else if (onRead) this.projectStatuses(p).then(onRead).catch(() => {});
     }
     for (const t of items) if (t.status && !out.has(t.status.toLowerCase())) out.set(t.status.toLowerCase(), { name: t.status, category: t.category || 'todo' });
@@ -945,7 +957,7 @@ class TicketsView {
       key,
       title,
       cell('col-status', was?.status !== undefined ? this.morph(status, this.oldStatus(was)) : status));
-    if (this.list === 'sprint') tr.insertBefore(cell('col-priority', this.priorityIcon(t.priority)), tr.querySelector('.col-status'));
+    if (this.list === 'sprint') tr.insertBefore(cell('col-priority', this.priorityPicker(t)), tr.querySelector('.col-status'));
     if (this.list !== 'sprint') {
       const who = personLabel(t.assignee);
       const whoWas = was?.assignee !== undefined ? personLabel(was.assignee) : null;
@@ -990,7 +1002,7 @@ class TicketsView {
         cell('col-key', icon, keyBtn, ...(this.list === 'review' ? [] : [this.agentButton({ ...s, parentKey: parent.key })])),
         (() => { const x = ticketTitle(s.title, 'tickets-sub-title tickets-title-link'); x.onclick = e => { e.stopPropagation(); this.select({ ...s, type: 'Subtask', parentKey: parent.key }); }; s._was = this.changesOf(s); return cell('col-title', s._was?.title !== undefined ? this.morph(x, ticketTitle(s._was.title, 'tickets-sub-title tickets-title-link')) : x); })(),
         cell('col-status', s._was?.status !== undefined ? this.morph(this.statusButton(s), this.oldStatus(s._was)) : this.statusButton(s)));
-      if (this.list === 'sprint') tr.insertBefore(cell('col-priority', this.priorityIcon(s.priority)), tr.querySelector('.col-status'));
+      if (this.list === 'sprint') tr.insertBefore(cell('col-priority', this.priorityPicker({ ...s, type: 'Subtask', parentKey: parent.key })), tr.querySelector('.col-status'));
       if (this.list !== 'sprint') {
         tr.insertBefore(cell('col-assignee', personLabel(s.assignee, '')), tr.querySelector('.col-status'));
         if (this.list !== 'review') tr.append(cell('col-sprint'));
@@ -1126,14 +1138,14 @@ class TicketsView {
       // ticked). A restricted workflow lists only where it can go: not the
       // current status, under a line that names it.
       const scheme = flows?.byType?.[t.typeId] || flows?.byName?.[String(t.type || '').toLowerCase()];
-      let list = all;
+      let list = statusChoices(all);
       if (scheme && scheme.mode !== 'open') {
         const current = t.statusId || all.find(s => s.name === t.status)?.id;
         const next = new Set(scheme.allowFromAny);
         if (current) {
           for (const tr of scheme.transitions) if (tr.from === current) next.add(tr.to);
         } else if (scheme.initial) next.add(scheme.initial);
-        list = all.filter(s => s.id !== current && next.has(s.id) && scheme.statusIds.includes(s.id));
+        list = list.filter(s => s.id !== current && next.has(s.id) && scheme.statusIds.includes(s.id));
         menu.append(el('div', 'tickets-status-from', `From ${t.status} to:`));
         if (!list.length) menu.append(el('div', 'gallery-note', 'PM\'s workflow allows no other status from here.'));
       }

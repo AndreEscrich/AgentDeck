@@ -37,7 +37,49 @@
     span.title = p ? `Priority: ${p}` : 'No priority';
     return span;
   }
-  P.priorityIcon = priorityIcon;   // the Sprint list's Prio column (tickets.js)
+  P.priorityIcon = priorityIcon;
+
+  // The Sprint list's Prio cell (tickets.js): the icon as a button; a click
+  // opens the priorities, like the panel's Priority field. The new one shows
+  // at once, and goes back when PM refuses it.
+  P.priorityPicker = function (t) {
+    const b = el('button', 'tickets-prio' + (t.prioSaving ? ' saving' : ''));
+    b.type = 'button';
+    b.append(priorityIcon(t.priority));
+    b.title = `${t.priority ? 'Priority: ' + t.priority : 'No priority'}. Click to change it`;
+    b.onclick = e => {
+      e.stopPropagation();
+      this.openMenu(b, 'priority:' + t.key, menu => {
+        menu.replaceChildren();
+        for (const p of [...PRIORITIES, null]) {
+          const item = el('button', 'tickets-status-item tp-prio-item' + ((t.priority || null) === p ? ' on' : ''));
+          item.type = 'button';
+          item.append(priorityIcon(p), el('span', null, p || 'None'));
+          item.onclick = () => { this.closeStatusMenu(); this.changePriority(t, p); };
+          menu.append(item);
+        }
+      });
+    };
+    return b;
+  };
+
+  P.changePriority = async function (t, p) {
+    if ((t.priority || null) === p) return;
+    const before = t.priority || '';
+    const apply = v => { for (const c of this.copies(t.key)) Object.assign(c, v); this.redraw(); };
+    apply({ priority: p || '', prioSaving: true });
+    const r = await window.deck.pmUpdate({ key: t.key, id: t.id, project: projectOf(t), subtask: !!t.subtask, fields: { priority: p } })
+      .catch(err => ({ error: String(err?.message || err) }));
+    if (r?.notConnected) return this.setConnected({ connected: false });
+    if (!r || r.error) {
+      apply({ priority: before, prioSaving: false });
+      window.toast?.(`${t.key}: ${r?.error || 'PM did not answer.'}`);
+      return;
+    }
+    for (const c of this.copies(t.key)) { Object.assign(c, { priority: r.priority ?? (p || ''), prioSaving: false }); this.remember(c); }
+    this.redraw();
+    try { localStorage.setItem('pmTicketLists', JSON.stringify(this.data)); } catch { /* shown anyway */ }
+  };
   const avatar = personAvatar;   // tickets.js
   function minutesText(m) {
     if (!m) return '';
