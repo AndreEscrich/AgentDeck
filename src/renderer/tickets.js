@@ -1016,9 +1016,13 @@ class TicketsView {
     if (d.error && !d.items) return note(d.error);
     if (!d.items.length) return [];
     // Under a story you are only in through a subtask: just your subtasks.
-    const me = parent.viaSubtask && this.list === 'sprint' ? this.data.sprint?.me : '';
-    const items = d.items.filter(s => this.shows(s) && (!me || s.assigneeId === me));
-    if (!items.length) return note(`All ${d.items.length} subtasks are hidden by the status filter.`);
+    // On Sprint: only your own subtasks, under any story. The story's panel
+    // (its key or title) still lists all of them.
+    const me = this.list === 'sprint' ? this.data.sprint?.me : '';
+    const mine = d.items.filter(s => !me || s.assigneeId === me);
+    if (!mine.length) return note(`None of its ${d.items.length} subtask${d.items.length === 1 ? ' is' : 's are'} yours: open the story to see them.`);
+    const items = mine.filter(s => this.shows(s));
+    if (!items.length) return note(`All ${mine.length} subtasks are hidden by the status filter.`);
     return items.map(s => {
       const tr = el('tr', 'tickets-row tickets-subrow' + (this.selected === s.key ? ' selected' : '') + (s.done ? ' done' : ''));
       tr.dataset.key = s.key;
