@@ -158,6 +158,21 @@ async function commit(cwd, files, message) {
   return status(root);
 }
 
+// Commit, then push (the Git section's Commit does both). When the push
+// fails (the server has commits you have not pulled, no access), the commit
+// stays on your computer and the error says so.
+async function commitAndPush(cwd, files, message) {
+  const st = await commit(cwd, files, message);
+  // A repository with no server only commits.
+  if (!(await git(st.root, ['remote'])).trim()) { note('No server (remote) to push to: committed only'); return st; }
+  try {
+    return await push(cwd);
+  } catch (err) {
+    const behind = /rejected|fetch first|non-fast-forward/i.test(err.message);
+    throw new Error(`Committed on your computer, but the push failed${behind ? ': the server has commits you do not have yet. Pull, then Push.' : '.'}\n${err.message}`);
+  }
+}
+
 async function pull(cwd) {
   const root = await rootOf(cwd);
   // Your pull.rebase setting decides merge or rebase; without one, pull
@@ -212,10 +227,23 @@ async function switchTo(cwd, name, create = false) {
 
 // The last commits: [{ hash, author, when, subject, pushed }]; pushed is
 // false for the commits the upstream does not have yet.
-async function log(cwd, count = 50) {
+// The last commits: of the current branch, or with all: true of every
+// branch (yours and the server's) and tag, newest first, each with the
+// branch it was found on (git log --source). pushed: false for a commit no
+// server branch has.
+async function log(cwd, { all = false, count = all ? 80 : 50 } = {}) {
   const root = await rootOf(cwd);
   const hasHead = await git(root, ['rev-parse', '--verify', '-q', 'HEAD'], { ok: [0, 1] }).then(s => !!s.trim());
   if (!hasHead) return [];
+  if (all) {
+    const out = await git(root, ['log', '--branches', '--remotes', '--tags', '--source', '--date-order', `-${count}`, '--format=%H%x09%an%x09%ar%x09%at%x09%S%x09%s']);
+    const unpushed = new Set((await git(root, ['rev-list', '--branches', '--not', '--remotes'], { ok: [0, 128] }).catch(() => '')).split('\n').filter(Boolean));
+    return out.split('\n').filter(Boolean).map(line => {
+      const [hash, author, when, at, ref, ...rest] = line.split('\t');
+      const branch = ref.replace(/^refs\/(heads|remotes|tags)\//, '');
+      return { hash, author, when, at: Number(at) * 1000, branch, subject: rest.join('\t'), pushed: !unpushed.has(hash) };
+    });
+  }
   const out = await git(root, ['log', `-${count}`, '--format=%H%x09%an%x09%ar%x09%at%x09%s']);
   const unpushed = new Set((await git(root, ['rev-list', '@{u}..HEAD'], { ok: [0, 128] }).catch(() => '')).split('\n').filter(Boolean));
   const upstream = await git(root, ['rev-parse', '--abbrev-ref', '@{u}'], { ok: [0, 128] }).catch(() => '');
@@ -256,5 +284,5 @@ async function discard(cwd, files) {
 
 module.exports = {
   status, diff, branches, log, show,
-  commit: traced(commit), pull: traced(pull), push: traced(push), fetch: traced(fetch), switchTo: traced(switchTo), discard: traced(discard),
+  commit: traced(commit), commitAndPush: traced(commitAndPush), pull: traced(pull), push: traced(push), fetch: traced(fetch), switchTo: traced(switchTo), discard: traced(discard),
 };

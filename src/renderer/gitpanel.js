@@ -67,7 +67,8 @@ class GitSection {
     this.busy = '';           // what runs now ("Pushing…")
     this.error = '';
     this.log = [];
-    this.readAt = 0;          // when git was last read
+    this.logAll = false;      // Recent commits: every branch's (true) or this branch's
+    this.readAt = 0;         // when git was last read
     this.fetchedAt = 0;       // when the server was last asked for new commits (the status bar)
     this.fetching = false;
     this.fetchError = '';     // why the last fetch failed (no network, no access)
@@ -177,7 +178,11 @@ class GitSection {
   outputKey() { return this.status?.root || this.cwd; }
 
   async refresh(quiet = false) {
-    const [st, log] = await Promise.all([window.deck.git.status(this.cwd), window.deck.git.log(this.cwd)]);
+    // Only the newest read counts: an older one that finishes later (one
+    // started before Branch | All was switched) is dropped.
+    const seq = (this.readSeq = (this.readSeq || 0) + 1);
+    const [st, log] = await Promise.all([window.deck.git.status(this.cwd), window.deck.git.log(this.cwd, { all: this.logAll })]);
+    if (seq !== this.readSeq) return;
     if (st?.error) { if (!quiet) { this.error = st.error; this.render(); } return; }
     this.readAt = Date.now();
     // A quiet read that found nothing new draws only the status bar, so the
@@ -289,7 +294,7 @@ class GitSection {
       }),
       this.tool('commit', 'Commit', () => (this.message.value.trim() ? this.commit() : this.message.focus()), {
         disabled: !st?.files?.length || !ticked,
-        title: ticked ? `Commit the ${ticked} ticked file${ticked === 1 ? '' : 's'} (write the message under the list)` : 'Nothing ticked to commit',
+        title: ticked ? `Commit the ${ticked} ticked file${ticked === 1 ? '' : 's'} and push (write the message under the list)` : 'Nothing ticked to commit',
       }),
       this.tool('review', 'Review', () => { this.preview = this.preview?.all ? null : { all: true }; this.render(); }, {
         disabled: !st?.files?.length, hot: !!this.preview?.all, title: 'Every uncommitted diff, one under the other, in Diff',
@@ -543,7 +548,7 @@ class GitSection {
   renderCommitButton() {
     if (!this.commitBtn) return;
     const n = this.tickedPaths().length;
-    this.commitBtn.textContent = `Commit ${n} file${n === 1 ? '' : 's'}`;
+    this.commitBtn.textContent = `Commit & push ${n} file${n === 1 ? '' : 's'}`;
     this.commitBtn.disabled = !!this.busy || !n || !this.message.value.trim();
   }
 
@@ -563,7 +568,10 @@ class GitSection {
     const files = this.tickedPaths();
     const msg = this.message.value.trim();
     if (!files.length || !msg || this.busy) return;
-    this.run(`Commit ${files.length} file${files.length === 1 ? '' : 's'}`, 'Committing…', () => window.deck.git.commit(this.cwd, files, msg), r => {
+    // Commit always pushes too (commitAndPush in src/gitpanel.js); when the
+    // push fails, the commit stays here and the error says what to do.
+    this.run(`Commit ${files.length} file${files.length === 1 ? '' : 's'} and push`, 'Committing and pushing…', () => window.deck.git.commit(this.cwd, files, msg, true), r => {
+      if (r?.error && /^Committed on your computer/.test(r.error)) { this.message.value = ''; this.ticked = null; }
       if (!r?.error) { this.message.value = ''; this.ticked = null; window.uiSound?.('success'); }
     });
   }
@@ -571,13 +579,24 @@ class GitSection {
   // ---------- Recent commits ----------
 
   // By day ("Today · Thu 3 Dec"), newest first: the hash, the author, the
-  // message and how long ago; ↑ marks the ones not pushed yet.
+  // message and how long ago; ↑ marks the ones not pushed yet. Branch | All
+  // (like TactileSVN): this branch's commits, or every branch's, with a
+  // column for the branch each one is on.
   renderCommits() {
     const body = this.commits.body;
     const scroll = body.scrollTop;
     body.replaceChildren();
+    body.classList.toggle('all', this.logAll);
     const local = this.log.filter(c => !c.pushed).length;
-    this.commits.tools.replaceChildren(el('span', 'git-count', `${local && this.status.upstream ? `${local} not pushed · ` : ''}${this.log.length} commit${this.log.length === 1 ? '' : 's'}`));
+    const toggle = el('div', 'git-seg');
+    for (const [label, all] of [['Branch', false], ['All', true]]) {
+      const b = el('button', all === this.logAll ? 'on' : '', label);
+      b.type = 'button';
+      b.title = all ? 'The commits of every branch (yours and the server\'s), with the branch of each' : `The commits of ${this.status.branch || 'this branch'}`;
+      b.onclick = () => { if (this.logAll === all) return; this.logAll = all; this.dirty = true; this.refresh(); };
+      toggle.append(b);
+    }
+    this.commits.tools.replaceChildren(el('span', 'git-count', `${local && (this.status.upstream || this.logAll) ? `${local} not pushed · ` : ''}${this.log.length} commit${this.log.length === 1 ? '' : 's'}`), toggle);
     let day = '';
     for (const c of this.log) {
       const label = dayLabel(c.at);
@@ -586,8 +605,14 @@ class GitSection {
       row.type = 'button';
       const mark = el('span', 'git-push-mark', c.pushed ? '' : '↑');
       if (!c.pushed) mark.title = 'Not pushed yet';
-      row.append(mark, el('span', 'git-hash', c.hash.slice(0, 7)), el('span', 'git-author', c.author), el('span', 'git-subject', c.subject), el('span', 'git-when', shortAgo(c.when)));
-      row.title = `${c.hash}\n${c.author} · ${c.when}\n${c.subject}`;
+      row.append(mark, el('span', 'git-hash', c.hash.slice(0, 7)), el('span', 'git-author', c.author));
+      if (this.logAll) {
+        const branch = el('span', 'git-commit-branch' + (c.branch === this.status.branch ? ' here' : ''), c.branch || '');
+        branch.title = c.branch || '';
+        row.append(branch);
+      }
+      row.append(el('span', 'git-subject', c.subject), el('span', 'git-when', shortAgo(c.when)));
+      row.title = `${c.hash}${c.branch ? ` · ${c.branch}` : ''}\n${c.author} · ${c.when}\n${c.subject}`;
       row.onclick = () => { this.preview = this.preview?.commit === c.hash ? null : { commit: c.hash }; this.render(); };
       body.append(row);
     }
@@ -604,20 +629,31 @@ class GitSection {
     body.dataset.n = String(entries.length);
     body.replaceChildren();
     if (!entries.length) { body.append(el('div', 'git-note', 'Commands you run here (commit, pull, push, …) show what git printed.')); return; }
-    for (const e of entries) {
-      const item = el('div', 'git-out' + (e.ok ? '' : ' failed'));
-      const head = el('div', 'git-out-head');
-      head.append(el('span', 'git-out-mark', e.ok ? '✓' : '✗'), el('span', 'git-out-label', e.label),
-        el('span', 'git-out-time', e.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })));
-      item.append(head);
-      for (const s of e.steps) {
-        item.append(el('div', 'git-out-cmd' + (s.ok ? '' : ' failed'), s.cmd.startsWith('git ') ? '$ ' + s.cmd : s.cmd));
-        if (s.out) item.append(el('pre', 'git-out-text', s.out));
-      }
-      if (!e.ok && !e.steps.some(s => !s.ok)) item.append(el('pre', 'git-out-text', e.error));
-      body.append(item);
-    }
+    // Each command is one line (✓ or ✗, what it was, when); the arrow opens
+    // its details: the git commands it ran and what git printed.
+    for (const e of entries) body.append(this.outputEntry(e));
     body.scrollTop = body.scrollHeight;
+  }
+
+  outputEntry(e) {
+    const item = el('div', 'git-out' + (e.ok ? '' : ' failed') + (e.open ? ' open' : ''));
+    const head = el('button', 'git-out-head');
+    head.type = 'button';
+    const details = e.steps.length || (!e.ok && e.error);
+    head.append(el('span', 'git-out-arrow', details ? '▸' : ''), el('span', 'git-out-mark', e.ok ? '✓' : '✗'), el('span', 'git-out-label', e.label),
+      el('span', 'git-out-time', e.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })));
+    item.append(head);
+    if (!details) return item;
+    head.title = e.open ? 'Hide the details' : 'Show the git commands it ran and what git printed';
+    const more = el('div', 'git-out-details');
+    for (const s of e.steps) {
+      more.append(el('div', 'git-out-cmd' + (s.ok ? '' : ' failed'), s.cmd.startsWith('git ') ? '$ ' + s.cmd : s.cmd));
+      if (s.out) more.append(el('pre', 'git-out-text', s.out));
+    }
+    if (!e.ok && !e.steps.some(s => !s.ok)) more.append(el('pre', 'git-out-text', e.error));
+    item.append(more);
+    head.onclick = () => { e.open = !e.open; item.replaceWith(this.outputEntry(e)); };
+    return item;
   }
 
   // ---------- branches ----------

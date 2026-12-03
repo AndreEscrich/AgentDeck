@@ -4724,8 +4724,13 @@ input.tickets-assist-input:focus { outline: none; border-color: var(--accent); }
 
 /* Output */
 .git-output .git-panel-body { padding: 4px 10px; font-size: 12px; }
-.git-out { padding: 3px 0; }
-.git-out-head { display: flex; align-items: baseline; gap: 8px; }
+.git-out { padding: 0; }
+.git-out-head { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 3px 4px; border: none; border-radius: 5px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.git-out-head:hover { background: var(--bg-hover); }
+.git-out-arrow { width: 10px; flex-shrink: 0; font-size: 9px; color: var(--text-faint); transition: transform 0.12s; }
+.git-out.open .git-out-arrow { transform: rotate(90deg); }
+.git-out-details { display: none; padding: 0 0 6px 14px; }
+.git-out.open .git-out-details { display: block; }
 .git-out-mark { font-weight: 700; color: var(--ok); }
 .git-out.failed .git-out-mark { color: var(--err); }
 .git-out-label { flex: 1; min-width: 0; color: var(--text); }
@@ -4737,6 +4742,14 @@ input.tickets-assist-input:focus { outline: none; border-color: var(--accent); }
 /* Recent commits, by day */
 .git-day { position: sticky; top: 0; z-index: 1; padding: 5px 10px 3px; background: #120e0b; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
 .git-commit-item { display: grid; grid-template-columns: 10px 62px minmax(60px, 120px) minmax(0, 1fr) 30px; align-items: center; column-gap: 8px; width: 100%; height: 22px; padding: 0 10px; border: none; background: none; text-align: left; cursor: pointer; font-size: 12px; }
+/* All branches: a column for the branch each commit is on (like TactileSVN). */
+.git-panel-body.all .git-commit-item { grid-template-columns: 10px 62px minmax(60px, 110px) minmax(70px, 150px) minmax(0, 1fr) 30px; }
+.git-commit-branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11.5px var(--mono); color: var(--text-faint); }
+.git-commit-branch.here { color: #f0a060; }
+.git-seg { display: flex; padding: 2px; border-radius: 7px; background: #0f0c09; border: 1px solid #2f261e; }
+.git-seg button { padding: 1px 9px; border: none; border-radius: 5px; background: none; color: var(--text-faint); font-size: 11.5px; font-weight: 600; cursor: pointer; }
+.git-seg button:hover { color: var(--text); }
+.git-seg button.on { background: #3a3027; color: var(--text); }
 .git-commit-item:hover { background: var(--bg-hover); }
 .git-commit-item.open { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .git-push-mark { font: 700 11.5px var(--mono); color: var(--accent); }

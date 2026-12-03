@@ -748,13 +748,13 @@ app.whenReady().then(() => {
     const wrap = fn => (_e, ...args) => fn(...args).catch(err => ({ error: String(err?.message || err), log: err?.log || null }));
     ipcMain.handle('git:status', wrap(cwd => gp().status(cwd)));
     ipcMain.handle('git:diff', wrap((cwd, files) => gp().diff(cwd, files)));
-    ipcMain.handle('git:commit', wrap((cwd, files, message) => gp().commit(cwd, files, message)));
+    ipcMain.handle('git:commit', wrap((cwd, files, message, push) => (push ? gp().commitAndPush(cwd, files, message) : gp().commit(cwd, files, message))));
     ipcMain.handle('git:pull', wrap(cwd => gp().pull(cwd)));
     ipcMain.handle('git:push', wrap(cwd => gp().push(cwd)));
     ipcMain.handle('git:fetch', wrap(cwd => gp().fetch(cwd)));
     ipcMain.handle('git:branches', wrap(cwd => gp().branches(cwd)));
     ipcMain.handle('git:switch', wrap((cwd, name, create) => gp().switchTo(cwd, name, create)));
-    ipcMain.handle('git:log', wrap(cwd => gp().log(cwd)));
+    ipcMain.handle('git:log', wrap((cwd, opts) => gp().log(cwd, { all: !!opts?.all })));
     ipcMain.handle('git:show', wrap((cwd, hash) => gp().show(cwd, hash)));
     ipcMain.handle('git:discard', wrap((cwd, files) => gp().discard(cwd, files)));
     ipcMain.handle('git:message', wrap(async (cwd, files) => {
