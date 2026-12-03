@@ -732,19 +732,24 @@ class GitSection {
       // Grouped by person (who made each branch's newest commit): yours
       // first, then the others in order of their most recent branch. The
       // current branch leads its group; server-only ones are tagged.
-      const groups = new Map();
+      // Merge: master (or main) is the usual one to merge from, so it comes
+      // first, above the people.
+      const top = merge ? found.filter(b => /^(origin\/)?(master|main)$/.test(b.name)) : [];
+      const groups = new Map(top.length ? [['\u0001top', top]] : []);
       for (const b of found) {
+        if (top.includes(b)) continue;
         const key = b.mine ? '\u0000me' : (b.author || 'Unknown');
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push(b);
       }
-      const order = [...groups.keys()].sort((a, b) => (b === '\u0000me') - (a === '\u0000me'));
+      const rank = k => k === '\u0001top' ? 2 : k === '\u0000me' ? 1 : 0;
+      const order = [...groups.keys()].sort((a, b) => rank(b) - rank(a));
       let left = 80;
       for (const key of order) {
         if (left <= 0) break;
         const items = groups.get(key).sort((a, b) => b.current - a.current).slice(0, left);
         left -= items.length;
-        list.append(el('div', 'git-menu-group', key === '\u0000me' ? 'Yours' : key));
+        if (key !== '\u0001top') list.append(el('div', 'git-menu-group', key === '\u0000me' ? 'Yours' : key));
         for (const b of items) {
           const item = el('button', 'git-menu-item' + (b.current ? ' current' : ''));
           item.type = 'button';
