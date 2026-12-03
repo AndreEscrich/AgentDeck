@@ -4,9 +4,10 @@
 //
 // - The toolbar: Pull (with how many commits are new on the server), Push
 //   (commits the ticked files and sends them, or sends the commits not
-//   pushed yet), Switch, Branch and Merge (the branches: switch to one, make a
-//   new one, or merge one into this; while a merge waits for its conflicts,
-//   Abort merge), Revert (throw away the ticked files' changes) and Refresh. The server is
+//   pushed yet) | Merge, Switch and Branch (merge a branch into this one,
+//   switch to one, make a new one; while a merge waits for its conflicts,
+//   Merge is Abort merge) | Revert (throw away the ticked files' changes) |
+//   Refresh, in the order TactileSVN has them. The server is
 //   asked for new commits (git fetch) when the section opens, every 3
 //   minutes while it is open, and on Refresh, so Pull's count is current
 //   without a Fetch button.
@@ -306,21 +307,25 @@ class GitSection {
           : st?.upstream ? (st.ahead ? `Send your ${st.ahead} commit${st.ahead === 1 ? '' : 's'} to ${st.upstream}` : 'Nothing to push: tick files to commit and push them')
           : 'Send this branch to the server (origin)',
       }),
+      // Laid out as TactileSVN's: Update and Commit | Merge, Switch, Branch
+      // | Revert | Sync (here Pull and Push | … | Refresh).
       sep(),
-      this.tool('switch', 'Switch', b => this.branchMenu(b), { title: 'Switch to another branch' }),
-      this.tool('branch', 'Branch', b => this.branchMenu(b, true), { title: 'Make a new branch from here' }),
       st?.merging
         ? this.tool('abort', 'Abort merge', () => this.abortMerge(), { hot: true, title: `Stop merging ${st.merging.from}: everything goes back to how it was before the merge` })
         : this.tool('merge', 'Merge', b => this.branchMenu(b, false, true), { title: `Merge another branch into ${st?.branch || 'this one'}` }),
+      this.tool('switch', 'Switch', b => this.branchMenu(b), { title: 'Switch to another branch' }),
+      this.tool('branch', 'Branch', b => this.branchMenu(b, true), { title: 'Make a new branch from here' }),
+      sep(),
       this.tool('revert', 'Revert', () => this.revertTicked(), {
         disabled: !ticked, title: ticked ? `Throw away the changes of the ${ticked} ticked file${ticked === 1 ? '' : 's'}` : 'Nothing ticked to revert',
       }),
+      sep(),
     );
-    const right = el('div', 'git-toolbar-right');
-    if (this.busy || this.fetching) right.append(el('span', 'git-busy', this.busy || 'Asking the server…'));
     const refresh = this.tool('refresh', 'Refresh', () => { this.dirty = true; this.refresh(); this.sync(); }, { title: 'Ask the server for new commits (fetch: none of your files change) and read git again' });
     refresh.disabled = !!this.busy || this.fetching;
-    right.append(refresh);
+    this.toolbar.append(refresh);
+    const right = el('div', 'git-toolbar-right');
+    if (this.busy || this.fetching) right.append(el('span', 'git-busy', this.busy || 'Asking the server…'));
     this.toolbar.append(right);
   }
 
