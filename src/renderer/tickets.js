@@ -1232,6 +1232,7 @@ class TicketsView {
     const dt = this.detailTicket;
     if (dt?.key === key) out.push(dt);
     for (const t of dt?.subtasks || []) if (t.key === key) out.push(t);
+    for (const t of dt?.tasks || []) if (t.key === key) out.push(t);
     return out;
   }
 

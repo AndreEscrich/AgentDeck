@@ -287,19 +287,35 @@
     if (error) box.append(el('div', 'tp-error', error));
     if (!t.tasks) box.append(el('div', 'gallery-note', 'Reading the epic…'));
     else {
-      const list = el('div', 'tp-subs tp-epic-tasks');
+      // The tickets as a table like the Sprint tab's: type and key, title,
+      // priority, assignee and status. A click on the priority or the status
+      // changes it (the whole cell), and a click anywhere else opens the ticket.
+      const list = el('div', 'tp-epic-tasks');
       const open = t.tasks.filter(x => x.category !== 'done').length;
       list.append(el('div', 'tp-label', `Tickets · ${t.tasks.length}${open !== t.tasks.length ? ` (${open} open)` : ''}`));
+      const table = el('table', 'tickets-table tp-epic-table');
+      const head = el('tr');
+      for (const [id, name] of [['key', 'Key'], ['title', 'Title'], ['priority', 'Prio'], ['assignee', 'Assignee'], ['status', 'Status']]) head.append(el('th', `col-${id}`, name));
+      table.append(el('thead'), el('tbody'));
+      table.tHead.append(head);
       const order = { in_progress: 0, todo: 1, done: 2 };
       for (const x of [...t.tasks].sort((a, b) => (order[a.category] ?? 1) - (order[b.category] ?? 1) || b.seq - a.seq)) {
-        const r = el('button', 'tp-sub' + (x.category === 'done' ? ' done' : ''));
-        r.type = 'button';
-        r.append(typeIcon(x.type), el('span', 'tp-sub-key', shortKey(x.key)), ticketTitle(x.title, 'tp-sub-title'),
-          el('span', 'tp-epic-who', x.assignee || 'Unassigned'), el('span', 'tp-epic-st', x.status || ''));
-        r.title = x.title;
-        r.onclick = () => this.select({ ...x });
-        list.append(r);
+        const tr = el('tr', 'tickets-row' + (x.category === 'done' ? ' done' : ''));
+        tr.dataset.key = x.key;
+        const cell = (cls, ...kids) => { const td = el('td', cls); td.append(...kids); return td; };
+        const key = cell('col-key', typeIcon(x.type), el('span', 'tickets-key', shortKey(x.key)));
+        tr.append(key, cell('col-title', ticketTitle(x.title, 'tickets-title-link')), cell('col-priority', this.priorityPicker(x)),
+          cell('col-assignee', personLabel(x.assignee)), cell('col-status', this.statusButton(x)));
+        tr.title = x.title;
+        tr.onclick = e => {
+          if (e.target.closest('.tickets-status-menu')) return;
+          const td = e.target.closest('td.col-status, td.col-priority');
+          if (td) { if (!e.target.closest('button')) td.querySelector('button.tickets-status, .tickets-prio')?.click(); return; }
+          this.select({ ...x });
+        };
+        table.tBodies[0].append(tr);
       }
+      list.append(table);
       box.append(list);
     }
     this.detail.replaceChildren(box);
