@@ -166,10 +166,13 @@ class GitSection {
   async sync() {
     if (this.fetching || this.busy) return;
     this.fetching = true;
+    this.fetchStarted = new Date();
     this.renderToolbar();
     this.renderStatusBar();
+    this.renderOutput();
     const r = await window.deck.git.fetch(this.cwd).catch(err => ({ error: String(err?.message || err) }));
     this.fetching = false;
+    this.renderOutput();
     if (r?.error) this.fetchError = r.error.trim().split('\n').filter(Boolean).slice(-2).join(' ');
     else { this.fetchError = ''; this.fetchedAt = Date.now(); }
     this.dirty = true;
@@ -231,12 +234,13 @@ class GitSection {
     this.busy = busy;
     this.error = '';
     this.render();
-    const started = new Date();
+    // In Output at once, as running; it becomes ✓ or ✗ when it ends.
+    const entry = { at: new Date(), label, busy, running: true, ok: true, error: '', steps: [] };
+    GIT_OUTPUT.set(this.outputKey(), [...(GIT_OUTPUT.get(this.outputKey()) || []), entry].slice(-60));
+    this.renderOutput();
     const r = await fn().catch(err => ({ error: String(err?.message || err) }));
     this.busy = '';
-    const entries = GIT_OUTPUT.get(this.outputKey()) || [];
-    entries.push({ at: started, label, ok: !r?.error, error: r?.error || '', steps: r?.log || [] });
-    GIT_OUTPUT.set(this.outputKey(), entries.slice(-60));
+    Object.assign(entry, { running: false, ok: !r?.error, error: r?.error || '', steps: r?.log || [], took: Date.now() - entry.at });
     if (r?.error) this.error = r.error;
     else if (r?.files) this.setStatus(r);
     done?.(r);
@@ -650,27 +654,44 @@ class GitSection {
 
   // ---------- Output ----------
 
+  // Newest first. What runs now is at the top, with a spinner and how long
+  // it has run: a command you started (it then turns ✓ or ✗ in place) and
+  // the quiet check with the server (gone when it ends).
   renderOutput() {
     const body = this.output.body;
-    const entries = GIT_OUTPUT.get(this.outputKey()) || [];
-    if (body.dataset.n === String(entries.length) && body.children.length) return;
-    body.dataset.n = String(entries.length);
+    const entries = [...(GIT_OUTPUT.get(this.outputKey()) || [])];
+    if (this.fetching && this.fetchStarted) entries.push({ at: this.fetchStarted, label: this.svn ? 'Check the server for new revisions' : 'Check the server for new commits (fetch)', busy: 'Asking the server…', running: true, ok: true, steps: [] });
+    const running = entries.some(e => e.running);
+    const key = entries.map(e => `${+e.at}${e.running ? 'r' : e.ok ? 'o' : 'f'}`).join() + (running ? Math.floor(Date.now() / 1000) : '');
+    if (body.dataset.key === key && body.children.length) return;
+    const fresh = body.dataset.top !== String(entries.length ? +entries[entries.length - 1].at : 0);
+    body.dataset.key = key;
+    body.dataset.top = String(entries.length ? +entries[entries.length - 1].at : 0);
+    const scroll = body.scrollTop;
     body.replaceChildren();
     if (!entries.length) { body.append(el('div', 'git-note', `Commands you run here (commit, pull, push, …) show what ${this.svn ? 'svn' : 'git'} printed.`)); return; }
-    // Each command is one line (✓ or ✗, what it was, when); the arrow opens
-    // its details: the git commands it ran and what git printed.
-    for (const e of entries) body.append(this.outputEntry(e));
-    body.scrollTop = body.scrollHeight;
+    // Each command is one line (✓, ✗ or running, what it was, when); the
+    // arrow opens its details: the commands it ran and what they printed.
+    for (const e of entries.reverse()) body.append(this.outputEntry(e));
+    body.scrollTop = fresh ? 0 : scroll;
+    // While something runs, its time counts up.
+    clearTimeout(this.outputTimer);
+    if (running) this.outputTimer = setTimeout(() => { if (this.el.isConnected) this.renderOutput(); }, 1000);
   }
 
   outputEntry(e) {
-    const item = el('div', 'git-out' + (e.ok ? '' : ' failed') + (e.open ? ' open' : ''));
+    const item = el('div', 'git-out' + (e.running ? ' running' : e.ok ? '' : ' failed') + (e.open ? ' open' : ''));
     const head = el('button', 'git-out-head');
     head.type = 'button';
-    const details = e.steps.length || (!e.ok && e.error);
-    head.append(el('span', 'git-out-arrow', details ? '▸' : ''), el('span', 'git-out-mark', e.ok ? '✓' : '✗'), el('span', 'git-out-label', e.label),
+    const details = !e.running && (e.steps.length || (!e.ok && e.error));
+    const secs = s => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`);
+    const label = el('span', 'git-out-label', e.label);
+    if (e.running) label.append(el('span', 'git-out-state', ` ${e.busy || 'Running…'} ${secs(Math.round((Date.now() - e.at) / 1000))}`));
+    else if (e.took >= 1000) label.append(el('span', 'git-out-state', ` ${secs(Math.round(e.took / 1000))}`));
+    head.append(el('span', 'git-out-arrow', details ? '▸' : ''), el('span', 'git-out-mark', e.running ? '◌' : e.ok ? '✓' : '✗'), label,
       el('span', 'git-out-time', e.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })));
     item.append(head);
+    if (e.running) head.title = 'Running now';
     if (!details) return item;
     head.title = e.open ? 'Hide the details' : `Show the ${this.svn ? 'svn' : 'git'} commands it ran and what they printed`;
     const more = el('div', 'git-out-details');

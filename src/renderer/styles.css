@@ -4740,6 +4740,10 @@ input.tickets-assist-input:focus { outline: none; border-color: var(--accent); }
 .git-out.open .git-out-details { display: block; }
 .git-out-mark { font-weight: 700; color: var(--ok); }
 .git-out.failed .git-out-mark { color: var(--err); }
+.git-out.running .git-out-mark { display: inline-block; color: var(--busy); animation: spin 1.1s linear infinite; }
+.git-out.running .git-out-label { color: var(--text); }
+.git-out-state { color: var(--text-faint); font-size: 11.5px; }
+.git-out.running .git-out-state { color: var(--busy); }
 .git-out-label { flex: 1; min-width: 0; color: var(--text); }
 .git-out-time { font: 11px var(--mono); color: var(--text-faint); }
 .git-out-cmd { margin: 2px 0 0 18px; font: 11.5px var(--mono); color: var(--info); }
