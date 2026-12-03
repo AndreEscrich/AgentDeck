@@ -738,9 +738,9 @@ class GitSection {
       // Grouped by person (who made each branch's newest commit): yours
       // first, then the others in order of their most recent branch. The
       // current branch leads its group; server-only ones are tagged.
-      // Merge: master (or main) is the usual one to merge from, so it comes
-      // first, above the people.
-      const top = merge ? found.filter(b => /^(origin\/)?(master|main)$/.test(b.name)) : [];
+      // Shared branches (master, main, develop, dev) belong to no one, so they
+      // come first, above the people, with no name over them.
+      const top = found.filter(b => /^(origin\/)?(master|main|develop|dev)$/.test(b.name));
       const groups = new Map(top.length ? [['\u0001top', top]] : []);
       for (const b of found) {
         if (top.includes(b)) continue;

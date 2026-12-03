@@ -220,15 +220,33 @@ async function fetch(cwd) {
 
 // Local branches, then remote ones without a local branch of the same name,
 // each newest first: [{ name, remote, current, when, author, mine }].
-// Git keeps no branch creator, so author is whoever made the newest commit
-// on it; mine is whether that is this computer's git user.
+// Git keeps no branch creator, so author is who made its first commit of
+// its own (see below); mine is whether that is this computer's git user.
 async function branches(cwd) {
   const root = await rootOf(cwd);
   const out = await git(root, ['for-each-ref', '--sort=-committerdate', '--format=%(refname)%09%(committerdate:relative)%09%(HEAD)%09%(authorname)%09%(authoremail)', 'refs/heads', 'refs/remotes']);
   const me = await Promise.all(['user.name', 'user.email'].map(k => git(root, ['config', k], { ok: [0, 1] }).then(s => s.trim().toLowerCase()).catch(() => '')));
+  const lines = out.split('\n').filter(Boolean).map(l => l.split('\t'));
+  // Who started each branch: the author of its oldest commit that is not on
+  // a shared branch (master, main, develop, dev). One git log over every
+  // branch; --source says which branch reached each commit, and the last
+  // one listed per branch is its oldest. Keyed by the name without the
+  // remote, so a branch and its server copy share it. Branches with no
+  // commits of their own keep their newest commit's author.
+  const shared = lines.map(l => l[0]).filter(r => /^refs\/(heads|remotes\/[^/]+)\/(master|main|develop|dev)$/.test(r));
+  const started = new Map();
+  if (shared.length) {
+    const log = await git(root, ['log', '--branches', '--remotes', '--source', '--format=%S%x09%an%x09%ae', '--not', ...shared], { timeout: 30000 }).catch(() => '');
+    for (const l of log.split('\n').filter(Boolean)) {
+      const [src, an, ae] = l.split('\t');
+      started.set(src.replace(/^refs\/(heads|remotes\/[^/]+)\//, ''), [an, `<${ae}>`]);
+    }
+  }
   const local = [], remote = [];
-  for (const line of out.split('\n').filter(Boolean)) {
-    const [ref, when, head, author = '', email = ''] = line.split('\t');
+  for (const parts of lines) {
+    const [ref, when, head] = parts;
+    const bare = ref.replace(/^refs\/(heads|remotes\/[^/]+)\//, '');
+    const [author = '', email = ''] = started.get(bare) || parts.slice(3);
     const mail = email.replace(/^<|>$/g, '').toLowerCase();
     const mine = !!((me[1] && mail === me[1]) || (me[0] && author.toLowerCase() === me[0]));
     if (ref.startsWith('refs/heads/')) local.push({ name: ref.slice(11), remote: false, current: head === '*', when, author, mine });
