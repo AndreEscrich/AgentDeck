@@ -1328,10 +1328,9 @@ class Hub {
     const box = el('div', 'hub-repo');
     const head = el('div', 'hub-repo-head');
     const title = el('span', 'hub-repo-name', name || 'No folder');
-    // The branch its working copy is on (git or svn), when known. On a git
-    // working copy a click opens or closes the Git section (gitpanel.js)
-    // under this row, and the agents move down; on SVN it opens the branch
-    // in the Branch diff view.
+    // The branch its working copy is on (git or svn), when known. A click
+    // opens or closes the Git section (gitpanel.js; for SVN too) under this
+    // row, and the agents move down.
     const branch = el('button', 'hub-repo-branch hidden');
     branch.type = 'button';
     branch.onclick = e => {
@@ -1377,7 +1376,8 @@ class Hub {
   // The Git button shows on a repository whose folder is a git working copy;
   // it counts the changed files once the section has read them.
   updateGit(repo) {
-    const cwd = repo.cwds.find(c => this.branchOf?.(c)?.vcs === 'git') || null;
+    // git or SVN: the same section (main.js picks the commands).
+    const cwd = repo.cwds.find(c => ['git', 'svn'].includes(this.branchOf?.(c)?.vcs)) || null;
     if (cwd !== repo.gitCwd) {
       repo.git?.close();
       repo.git = null;
@@ -1391,9 +1391,11 @@ class Hub {
     }, 21000);
     const open = this.gitOpenNames().has(repo.name);
     if (open && !repo.git) this.openGit(repo);
-    // Closed, it reads the status now and then (every 20 seconds at most),
-    // for the count after the branch.
-    if (!repo.git && !repo.gitAsking && Date.now() - (repo.gitAt || 0) > 20000 && !document.hidden) {
+    // Closed, it reads the status now and then (every 20 seconds at most,
+    // a minute for SVN, whose status takes seconds on a big project), for
+    // the count after the branch.
+    const every = this.branchOf?.(cwd)?.vcs === 'svn' ? 60000 : 20000;
+    if (!repo.git && !repo.gitAsking && Date.now() - (repo.gitAt || 0) > every && !document.hidden) {
       repo.gitAsking = true;
       window.deck.git.status(cwd).then(st => {
         repo.gitAsking = false;
@@ -1410,7 +1412,7 @@ class Hub {
   drawGitButton(repo) {
     const open = !!repo.git;
     repo.branch.classList.toggle('git-open', open);
-    if (repo.gitCwd) repo.branch.title = `Git branch: ${repo.branchInfo?.name || ''}\nClick to ${open ? 'hide' : 'show'} the Git section: changes, commit, pull, push, branches and history`;
+    if (repo.gitCwd) repo.branch.title = `${repo.branchInfo?.vcs === 'svn' ? 'SVN' : 'Git'} branch: ${repo.branchInfo?.name || ''}\nClick to ${open ? 'hide' : 'show'} its changes, commit, pull, push, branches and history`;
     else if (repo.branchInfo) repo.branch.title = `${repo.branchInfo.vcs === 'svn' ? 'SVN' : 'Git'} branch: ${repo.branchInfo.name}\nClick to see what it changed (Branch diff)`;
     const st = repo.gitCwd ? repo.gitStatus : null;
     const n = st?.files?.length || 0;

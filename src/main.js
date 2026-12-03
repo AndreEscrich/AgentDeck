@@ -764,23 +764,29 @@ app.whenReady().then(() => {
   // The Hub's Git section (src/gitpanel.js). Each call resolves with its
   // result, or with { error } when git refused.
   {
-    const gp = () => require('./gitpanel');
+    // The repository's own tool: an SVN working copy (a .svn in its top
+    // folder, and no .git) uses svnpanel.js, with the same calls.
+    const gp = cwd => {
+      const root = cwd ? require('./repos').repoOf(cwd)?.root : null;
+      const svnWc = root && fs.existsSync(path.join(root, '.svn')) && !fs.existsSync(path.join(root, '.git'));
+      return require(svnWc ? './svnpanel' : './gitpanel');
+    };
     const wrap = fn => (_e, ...args) => fn(...args).catch(err => ({ error: String(err?.message || err), log: err?.log || null }));
-    ipcMain.handle('git:status', wrap(cwd => gp().status(cwd)));
-    ipcMain.handle('git:diff', wrap((cwd, files) => gp().diff(cwd, files)));
-    ipcMain.handle('git:commit', wrap((cwd, files, message, push) => (push ? gp().commitAndPush(cwd, files, message) : gp().commit(cwd, files, message))));
-    ipcMain.handle('git:pull', wrap(cwd => gp().pull(cwd)));
-    ipcMain.handle('git:push', wrap(cwd => gp().push(cwd)));
-    ipcMain.handle('git:fetch', wrap(cwd => gp().fetch(cwd)));
-    ipcMain.handle('git:branches', wrap(cwd => gp().branches(cwd)));
-    ipcMain.handle('git:switch', wrap((cwd, name, create) => gp().switchTo(cwd, name, create)));
-    ipcMain.handle('git:log', wrap((cwd, opts) => gp().log(cwd, { all: !!opts?.all })));
-    ipcMain.handle('git:show', wrap((cwd, hash) => gp().show(cwd, hash)));
-    ipcMain.handle('git:discard', wrap((cwd, files) => gp().discard(cwd, files)));
-    ipcMain.handle('git:merge', wrap((cwd, name) => gp().merge(cwd, name)));
-    ipcMain.handle('git:abortMerge', wrap(cwd => gp().abortMerge(cwd)));
+    ipcMain.handle('git:status', wrap(cwd => gp(cwd).status(cwd)));
+    ipcMain.handle('git:diff', wrap((cwd, files) => gp(cwd).diff(cwd, files)));
+    ipcMain.handle('git:commit', wrap((cwd, files, message, push) => (push ? gp(cwd).commitAndPush(cwd, files, message) : gp(cwd).commit(cwd, files, message))));
+    ipcMain.handle('git:pull', wrap(cwd => gp(cwd).pull(cwd)));
+    ipcMain.handle('git:push', wrap(cwd => gp(cwd).push(cwd)));
+    ipcMain.handle('git:fetch', wrap(cwd => gp(cwd).fetch(cwd)));
+    ipcMain.handle('git:branches', wrap(cwd => gp(cwd).branches(cwd)));
+    ipcMain.handle('git:switch', wrap((cwd, name, create) => gp(cwd).switchTo(cwd, name, create)));
+    ipcMain.handle('git:log', wrap((cwd, opts) => gp(cwd).log(cwd, { all: !!opts?.all })));
+    ipcMain.handle('git:show', wrap((cwd, hash) => gp(cwd).show(cwd, hash)));
+    ipcMain.handle('git:discard', wrap((cwd, files) => gp(cwd).discard(cwd, files)));
+    ipcMain.handle('git:merge', wrap((cwd, name) => gp(cwd).merge(cwd, name)));
+    ipcMain.handle('git:abortMerge', wrap(cwd => gp(cwd).abortMerge(cwd)));
     ipcMain.handle('git:message', wrap(async (cwd, files) => {
-      const [text, commits] = await Promise.all([gp().diff(cwd, files), gp().log(cwd).catch(() => [])]);
+      const [text, commits] = await Promise.all([gp(cwd).diff(cwd, files), gp(cwd).log(cwd).catch(() => [])]);
       if (!text.trim()) throw new Error('The ticked files have no changes to describe.');
       const msg = await require('./agents').commitMessage(getConfig(), text, commits.map(c => c.subject));
       if (!msg) throw new Error('Could not write a message. Try again.');

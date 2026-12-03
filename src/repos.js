@@ -63,7 +63,10 @@ function branchOf(cwd) {
   } catch { return Promise.resolve(null); }
   if (!fs.existsSync(path.join(repo.root, '.svn'))) return Promise.resolve(null);
   return new Promise(resolve => {
-    execFile('svn', ['info', '--show-item', 'relative-url', '--non-interactive', repo.root], { timeout: 8000, windowsHide: true }, (err, stdout) => {
+    // The agent's own folder, not the working copy's top: a folder can be
+    // switched to a branch while the top stays on trunk (MergeTavern/Unity).
+    const here = fs.existsSync(cwd) ? path.resolve(cwd) : repo.root;
+    execFile('svn', ['info', '--show-item', 'relative-url', '--non-interactive', here], { timeout: 8000, windowsHide: true }, (err, stdout) => {
       if (err) return resolve(null);
       const url = stdout.trim().replace(/^\^\//, '');
       const m = /^(?:.*?\/)?(trunk|branches\/[^/]+|tags\/[^/]+)(?:\/|$)/.exec(url);

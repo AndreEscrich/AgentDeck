@@ -29,6 +29,9 @@
 //
 // The commands run in the main process (src/gitpanel.js). Push and pull use
 // your own git setup (credential helper or SSH key); nothing force-pushes.
+// An SVN working copy gets the same section: src/svnpanel.js answers the
+// same calls (Push commits to the server, Pull is svn update, Branch copies
+// the branch on the server), and a few words and the pace differ (get svn).
 
 const GIT_ICON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.4"/><circle cx="6" cy="18" r="2.4"/><circle cx="18" cy="12" r="2.4"/><path d="M6 8.4v7.2M15.6 12H12a6 6 0 0 1-6-6"/></svg>';
 const GIT_KIND = { mod: ['M', 'Changed'], new: ['A', 'New'], del: ['D', 'Deleted'], ren: ['R', 'Renamed'], conflict: ['!', 'Conflict: fix it, then commit'] };
@@ -151,7 +154,7 @@ class GitSection {
       if (document.hidden || !this.el.isConnected) return;
       tick++;
       if (tick % 36 === 0) this.sync();
-      else if (tick % 2 === 0 && !this.busy) this.refresh(true);
+      else if (tick % (this.svn ? 6 : 2) === 0 && !this.busy) this.refresh(true);
       else this.renderStatusBar();
     }, 5000);
   }
@@ -175,6 +178,10 @@ class GitSection {
   }
 
   close() { clearInterval(this.timer); this.timer = null; }
+
+  // An SVN working copy (src/svnpanel.js answers for it): some words and
+  // the pace differ.
+  get svn() { return this.status?.vcs === 'svn'; }
 
   outputKey() { return this.status?.root || this.cwd; }
 
@@ -253,7 +260,7 @@ class GitSection {
       this.msgBox.append(m);
     }
     this.renderStatusBar();
-    if (!this.status) { this.fileList.replaceChildren(el('div', 'git-note', 'Reading git…')); return; }
+    if (!this.status) { this.fileList.replaceChildren(el('div', 'git-note', 'Reading…')); return; }
     this.renderWorkingCopy();
     this.renderChanges();
     this.renderPreview();
@@ -291,7 +298,9 @@ class GitSection {
     this.toolbar.replaceChildren(
       this.tool('pull', 'Pull', () => this.run('Pull', 'Pulling…', () => window.deck.git.pull(this.cwd)), {
         badge: st?.behind || 0, hot: !!st?.behind,
-        title: st?.behind ? `Get the ${st.behind} new commit${st.behind === 1 ? '' : 's'} from ${st.upstream}` : 'Get new commits from the server',
+        title: this.svn
+          ? (st?.behind ? `Get the ${st.behind} new revision${st.behind === 1 ? '' : 's'} from the server (svn update)` : 'Get new revisions from the server (svn update)')
+          : st?.behind ? `Get the ${st.behind} new commit${st.behind === 1 ? '' : 's'} from ${st.upstream}` : 'Get new commits from the server',
       }),
       // Push commits the ticked files (with the message under the list) and
       // sends them; with nothing ticked it sends the commits not pushed yet.
@@ -302,7 +311,9 @@ class GitSection {
         badge: ticked || st?.ahead || 0,
         hot: !!ticked || !!st?.ahead || !!(st && !st.upstream && st.head),
         disabled: !ticked && !!st?.upstream && !st?.ahead,
-        title: ticked
+        title: this.svn
+          ? (ticked ? (this.message.value.trim() ? `Commit the ${ticked} ticked file${ticked === 1 ? '' : 's'} to the server` : `Write the message under the list, then Push commits the ${ticked} ticked file${ticked === 1 ? '' : 's'} to the server`) : 'Nothing to commit: tick files and write a message, then Push commits them to the server (SVN has no local commits)')
+          : ticked
           ? (this.message.value.trim() ? `Commit the ${ticked} ticked file${ticked === 1 ? '' : 's'} and push` : `Write the message under the list, then Push commits the ${ticked} ticked file${ticked === 1 ? '' : 's'} and sends them`)
           : st?.upstream ? (st.ahead ? `Send your ${st.ahead} commit${st.ahead === 1 ? '' : 's'} to ${st.upstream}` : 'Nothing to push: tick files to commit and push them')
           : 'Send this branch to the server (origin)',
@@ -314,14 +325,14 @@ class GitSection {
         ? this.tool('abort', 'Abort merge', () => this.abortMerge(), { hot: true, title: `Stop merging ${st.merging.from}: everything goes back to how it was before the merge` })
         : this.tool('merge', 'Merge', b => this.branchMenu(b, false, true), { title: `Merge another branch into ${st?.branch || 'this one'}` }),
       this.tool('switch', 'Switch', b => this.branchMenu(b), { title: 'Switch to another branch' }),
-      this.tool('branch', 'Branch', b => this.branchMenu(b, true), { title: 'Make a new branch from here' }),
+      this.tool('branch', 'Branch', b => this.branchMenu(b, true), { title: this.svn ? 'Make a new branch on the server from this one, and switch this folder to it' : 'Make a new branch from here' }),
       sep(),
       this.tool('revert', 'Revert', () => this.revertTicked(), {
         disabled: !ticked, title: ticked ? `Throw away the changes of the ${ticked} ticked file${ticked === 1 ? '' : 's'}` : 'Nothing ticked to revert',
       }),
       sep(),
     );
-    const refresh = this.tool('refresh', 'Refresh', () => { this.dirty = true; this.refresh(); this.sync(); }, { title: 'Ask the server for new commits (fetch: none of your files change) and read git again' });
+    const refresh = this.tool('refresh', 'Refresh', () => { this.dirty = true; this.refresh(); this.sync(); }, { title: this.svn ? 'Ask the server for new revisions (none of your files change) and read SVN again' : 'Ask the server for new commits (fetch: none of your files change) and read git again' });
     refresh.disabled = !!this.busy || this.fetching;
     this.toolbar.append(refresh);
     const right = el('div', 'git-toolbar-right');
@@ -343,7 +354,7 @@ class GitSection {
     const st = this.status;
     const bar = this.statusBar;
     bar.replaceChildren();
-    if (!st) { bar.append(el('span', 'git-sb-dim', 'Reading git…')); return; }
+    if (!st) { bar.append(el('span', 'git-sb-dim', 'Reading…')); return; }
     const repo = el('span', 'git-sb-repo', st.root.split(/[\\/]/).pop());
     const branch = el('span', 'git-sb-branch');
     branch.innerHTML = GIT_ICON;
@@ -360,7 +371,7 @@ class GitSection {
     const when = ago == null ? '' : ago < 5 ? 'just now' : ago < 60 ? `${ago} seconds ago` : `${Math.round(ago / 60)} min ago`;
     const synced = el('span', 'git-sb-read' + (this.fetchError && !this.fetching ? ' bad' : ''),
       this.fetching ? 'asking the server…' : this.fetchError ? `server not reached${when ? ` · last sync ${when}` : ''}` : when ? `last sync ${when}` : '');
-    synced.title = this.fetchError ? `git fetch failed: ${this.fetchError}\nPull and Push counts may be out of date. Refresh tries again.` : 'When the server was last asked for new commits (every 3 minutes while this is open, and on Refresh)';
+    synced.title = this.fetchError ? `${this.svn ? 'Asking the server' : 'git fetch'} failed: ${this.fetchError}\nPull and Push counts may be out of date. Refresh tries again.` : 'When the server was last asked for new commits (every 3 minutes while this is open, and on Refresh)';
     bar.append(synced);
   }
 
@@ -565,7 +576,7 @@ class GitSection {
   renderCommitButton() {
     if (!this.commitBtn) return;
     const n = this.tickedPaths().length;
-    this.commitBtn.textContent = `Commit & push ${n} file${n === 1 ? '' : 's'}`;
+    this.commitBtn.textContent = this.svn ? `Commit ${n} file${n === 1 ? '' : 's'}` : `Commit & push ${n} file${n === 1 ? '' : 's'}`;
     this.commitBtn.disabled = !!this.busy || !n || !this.message.value.trim();
   }
 
@@ -587,7 +598,7 @@ class GitSection {
     if (!files.length || !msg || this.busy) return;
     // Commit always pushes too (commitAndPush in src/gitpanel.js); when the
     // push fails, the commit stays here and the error says what to do.
-    this.run(`Commit ${files.length} file${files.length === 1 ? '' : 's'} and push`, 'Committing and pushing…', () => window.deck.git.commit(this.cwd, files, msg, true), r => {
+    this.run(`Commit ${files.length} file${files.length === 1 ? '' : 's'}${this.svn ? '' : ' and push'}`, this.svn ? 'Committing…' : 'Committing and pushing…', () => window.deck.git.commit(this.cwd, files, msg, true), r => {
       if (r?.error && /^Committed on your computer/.test(r.error)) { this.message.value = ''; this.ticked = null; }
       if (!r?.error) { this.message.value = ''; this.ticked = null; window.uiSound?.('success'); }
     });
@@ -645,7 +656,7 @@ class GitSection {
     if (body.dataset.n === String(entries.length) && body.children.length) return;
     body.dataset.n = String(entries.length);
     body.replaceChildren();
-    if (!entries.length) { body.append(el('div', 'git-note', 'Commands you run here (commit, pull, push, …) show what git printed.')); return; }
+    if (!entries.length) { body.append(el('div', 'git-note', `Commands you run here (commit, pull, push, …) show what ${this.svn ? 'svn' : 'git'} printed.`)); return; }
     // Each command is one line (✓ or ✗, what it was, when); the arrow opens
     // its details: the git commands it ran and what git printed.
     for (const e of entries) body.append(this.outputEntry(e));
@@ -661,10 +672,10 @@ class GitSection {
       el('span', 'git-out-time', e.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })));
     item.append(head);
     if (!details) return item;
-    head.title = e.open ? 'Hide the details' : 'Show the git commands it ran and what git printed';
+    head.title = e.open ? 'Hide the details' : `Show the ${this.svn ? 'svn' : 'git'} commands it ran and what they printed`;
     const more = el('div', 'git-out-details');
     for (const s of e.steps) {
-      more.append(el('div', 'git-out-cmd' + (s.ok ? '' : ' failed'), s.cmd.startsWith('git ') ? '$ ' + s.cmd : s.cmd));
+      more.append(el('div', 'git-out-cmd' + (s.ok ? '' : ' failed'), /^(git|svn) /.test(s.cmd) ? '$ ' + s.cmd : s.cmd));
       if (s.out) more.append(el('pre', 'git-out-text', s.out));
     }
     if (!e.ok && !e.steps.some(s => !s.ok)) more.append(el('pre', 'git-out-text', e.error));
@@ -708,7 +719,9 @@ class GitSection {
       close();
       if (merge) {
         const into = this.status?.branch || 'this branch';
-        if (!confirm(`Merge ${name} into ${into}?\n\nWith no conflicts git makes the merge commit at once (Push sends it). With conflicts it stops: fix them, then Push, or Abort merge.`)) return;
+        if (!confirm(this.svn
+          ? `Merge ${name} into ${into}?\n\nSVN brings its changes into this folder (nothing is sent yet; the folder must have no changes). Check them, fix any conflicts, then Push commits the merge, or Abort merge.`
+          : `Merge ${name} into ${into}?\n\nWith no conflicts git makes the merge commit at once (Push sends it). With conflicts it stops: fix them, then Push, or Abort merge.`)) return;
         this.run(`Merge ${name} into ${into}`, `Merging ${name}…`, () => window.deck.git.merge(this.cwd, name));
         return;
       }
@@ -731,16 +744,18 @@ class GitSection {
       }
       // Branch only names a new branch: no list to pick from.
       if (make) {
-        if (!q) list.append(el('div', 'git-note', `Type a name, then Enter. ${this.status?.upstream ? `${this.status.branch} first gets the server's newest commits (if they conflict, no branch is made), then ` : ''}you switch to the new branch, and your uncommitted changes come with you.`));
+        if (!q) list.append(el('div', 'git-note', this.svn
+          ? `Type a name, then Enter. This folder first gets the server's newest revisions (if they clash with your changes, no branch is made), then the branch is made on the server and this folder switches to it, with your uncommitted changes.`
+          : `Type a name, then Enter. ${this.status?.upstream ? `${this.status.branch} first gets the server's newest commits (if they conflict, no branch is made), then ` : ''}you switch to the new branch, and your uncommitted changes come with you.`));
         else if (taken) list.append(el('div', 'git-note', `${taken.name.replace(/^origin\//, '')} already exists. Use Switch to go to it.`));
         return;
       }
       // Grouped by person (who made each branch's newest commit): yours
       // first, then the others in order of their most recent branch. The
       // current branch leads its group; server-only ones are tagged.
-      // Shared branches (master, main, develop, dev) belong to no one, so they
-      // come first, above the people, with no name over them.
-      const top = found.filter(b => /^(origin\/)?(master|main|develop|dev)$/.test(b.name));
+      // Shared branches (master, main, develop, dev, SVN's trunk) belong to
+      // no one, so they come first, above the people, with no name over them.
+      const top = found.filter(b => /^(origin\/)?(master|main|develop|dev|trunk)$/.test(b.name));
       const groups = new Map(top.length ? [['\u0001top', top]] : []);
       for (const b of found) {
         if (top.includes(b)) continue;
