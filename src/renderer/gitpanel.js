@@ -3,7 +3,7 @@
 // (which move down). It is laid out like TactileSVN:
 //
 // - The toolbar: Pull (with how many commits are new on the server), Commit,
-//   Review (every diff), Switch and Branch (the branches: switch to one, or
+//   Switch and Branch (the branches: switch to one, or
 //   make a new one), Revert (throw away the ticked files' changes), Push
 //   (with how many of yours are not there yet) and Refresh. The server is
 //   asked for new commits (git fetch) when the section opens, every 3
@@ -17,8 +17,7 @@
 //   Trash). Under it, the commit box: a message (✦ Write asks Haiku to write
 //   it from the ticked files' diff) and Commit, which commits only the
 //   ticked files.
-// - Diff (right): the clicked file's diff, a commit's changes, or every
-//   change (Review).
+// - Diff (right): the clicked file's diff, or a commit's changes.
 // - Output (bottom left): each command you ran here, with the git commands
 //   it ran and what git printed.
 // - Recent commits (bottom right): the last commits by day; ↑ marks the ones
@@ -37,7 +36,6 @@ const GIT_TOOL_ICON = (() => {
   return {
     pull: svg('<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v3h16v-3"/>'),
     commit: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
-    review: svg('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>'),
     switch: svg('<path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/>'),
     branch: svg('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="16" cy="9" r="2"/><path d="M6 7v10M16 11c0 3-4 3-8.5 6"/><path d="M19 17v6M16 20h6"/>'),
     revert: svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>'),
@@ -296,9 +294,6 @@ class GitSection {
         disabled: !st?.files?.length || !ticked,
         title: ticked ? `Commit the ${ticked} ticked file${ticked === 1 ? '' : 's'} and push (write the message under the list)` : 'Nothing ticked to commit',
       }),
-      this.tool('review', 'Review', () => { this.preview = this.preview?.all ? null : { all: true }; this.render(); }, {
-        disabled: !st?.files?.length, hot: !!this.preview?.all, title: 'Every uncommitted diff, one under the other, in Diff',
-      }),
       sep(),
       this.tool('switch', 'Switch', b => this.branchMenu(b), { title: 'Switch to another branch' }),
       this.tool('branch', 'Branch', b => this.branchMenu(b, true), { title: 'Make a new branch from here' }),
@@ -470,7 +465,7 @@ class GitSection {
     return row;
   }
 
-  // Diff (right): a file's diff, a commit's changes or every diff. It reads
+  // Diff (right): a file's diff or a commit's changes. It reads
   // again only when what it shows changed.
   renderPreview() {
     const p = this.preview;
@@ -483,7 +478,7 @@ class GitSection {
     if (!p) {
       title.textContent = 'Diff';
       body.dataset.what = '';
-      body.replaceChildren(el('div', 'git-note center', this.status?.files.length ? 'Click a file to see its diff, or Review for all of them.' : 'Click a commit to see what it changed.'));
+      body.replaceChildren(el('div', 'git-note center', this.status?.files.length ? 'Click a file to see its diff.' : 'Click a commit to see what it changed.'));
       return;
     }
     const close = el('button', 'git-preview-close', '×');
@@ -493,10 +488,10 @@ class GitSection {
     const slot = el('div', 'git-preview-body');
     slot.append(el('div', 'git-note', 'Reading…'));
     const scroll = body.querySelector('.git-preview-body')?.scrollTop || 0;
-    const same = body.dataset.what === (p.file || p.commit || 'all');
-    body.dataset.what = p.file || p.commit || 'all';
+    const same = body.dataset.what === (p.file || p.commit);
+    body.dataset.what = p.file || p.commit;
     const done = node => { slot.replaceChildren(node); if (same) slot.scrollTop = scroll; };
-    title.textContent = p.commit ? 'Commit' : p.all ? 'Every change' : 'Diff';
+    title.textContent = p.commit ? 'Commit' : 'Diff';
     const name = el('span', 'git-preview-title');
     if (p.file) {
       const slash = p.file.lastIndexOf('/');
@@ -512,13 +507,6 @@ class GitSection {
       name.append(el('span', 'git-hash', p.commit.slice(0, 7)), ` ${c?.subject || ''}`);
       name.title = `${p.commit}\n${c?.author || ''} · ${c?.when || ''}\n${c?.subject || ''}`;
       window.deck.git.show(this.cwd, p.commit).then(text => {
-        if (text?.error) return done(el('div', 'git-note', text.error));
-        const parsed = pairMoves(parseUnifiedDiff(text || ''));
-        done(parsed.length ? diffList(parsed) : el('div', 'git-note', 'No text changes.'));
-      });
-    } else {
-      name.append(`${this.status?.files.length || 0} files`);
-      window.deck.git.diff(this.cwd, null).then(text => {
         if (text?.error) return done(el('div', 'git-note', text.error));
         const parsed = pairMoves(parseUnifiedDiff(text || ''));
         done(parsed.length ? diffList(parsed) : el('div', 'git-note', 'No text changes.'));
