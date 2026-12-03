@@ -54,7 +54,10 @@ async function rootOf(cwd) {
 }
 
 // A path from git's output, kept inside the repository.
+// (git names the folder with / on Windows too: path.resolve gives it the
+// system's own separators before comparing.)
 function safePath(root, rel) {
+  root = path.resolve(root);
   const p = path.resolve(root, String(rel || ''));
   if (p !== root && !p.startsWith(root + path.sep)) throw new Error('That file is outside the repository.');
   return path.relative(root, p).split(path.sep).join('/');
