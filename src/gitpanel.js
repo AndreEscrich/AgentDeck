@@ -27,7 +27,32 @@ function traced(fn) {
 }
 function note(text) { trace.getStore()?.push({ cmd: text, out: '', ok: true }); }
 
+// Nothing here can remove or overwrite anything on the server: every git
+// call is checked first. Only these commands run; config and remote only
+// read; push only sends the current branch to its own name, never forced,
+// never deleting (and the remote's own settings cannot widen it: the push
+// names exactly what it sends, see push below).
+const ALLOWED = new Set(['add', 'commit', 'config', 'diff', 'fetch', 'for-each-ref', 'log', 'merge', 'pull', 'push', 'remote', 'restore', 'rev-list', 'rev-parse', 'rm', 'show', 'status', 'switch']);
+const NEVER = /^(-f|--force.*|--delete|-d|--mirror|--prune|--all|--tags|--follow-tags|--no-verify|-o|--push-option.*|--receive-pack.*|--exec.*|--repo.*)$/;
+function serverSafe(args) {
+  const [cmd, ...rest] = args;
+  const refuse = why => { throw new Error(`Refused: ${why}. The Git section never changes or removes anything on the server except adding your commits.`); };
+  if (!ALLOWED.has(cmd)) refuse(`git ${cmd} is not one of the commands this section runs`);
+  if (cmd === 'config' && !(rest[0] === '--get' ? rest.length === 2 : rest.length === 1 && !rest[0].startsWith('-'))) refuse('git config may only read a setting');
+  if (cmd === 'remote' && rest.length) refuse('git remote may only list the servers');
+  if (cmd === 'push') {
+    const plain = rest.filter(a => !a.startsWith('-'));
+    if (rest.some(a => a.startsWith('-') && a !== '-u')) refuse(`push ${rest.filter(a => a.startsWith('-') && a !== '-u').join(' ')}`);
+    if (plain.length !== 2 || !/^[\w.-]+$/.test(plain[0]) || !/^HEAD:refs\/heads\/[\w./-]+$/.test(plain[1]) || plain[1].includes('..')) refuse('a push must name one server and send HEAD to one branch');
+  }
+  if (['fetch', 'pull'].includes(cmd) && rest.some(a => /^--(force|delete|mirror)/.test(a) || a.startsWith('+') || a.startsWith(':'))) refuse(`${cmd} ${rest.join(' ')}`);
+  // (fetch --prune only forgets this computer's copies of branches gone
+  // from the server.)
+  if (['push', 'fetch', 'pull'].includes(cmd) && rest.some(a => NEVER.test(a) && !(cmd === 'fetch' && a === '--prune'))) refuse(`git ${cmd} ${rest.filter(a => NEVER.test(a)).join(' ')}`);
+}
+
 function git(cwd, args, { timeout = 60000, ok = [0] } = {}) {
+  try { serverSafe(args); } catch (err) { return Promise.reject(err); }
   return new Promise((resolve, reject) => {
     execFile('git', args, {
       cwd, timeout, windowsHide: true, maxBuffer: 64 * 1024 * 1024,
@@ -203,12 +228,19 @@ async function pull(cwd) {
   return status(root);
 }
 
-// Push; a branch without an upstream gets one on origin.
+// Push; a branch without an upstream gets one on origin. It names exactly
+// what it sends (this branch, to the branch of the same name, or to its
+// upstream's), so no push setting of the repository (mirror, forced
+// refspecs, push.default) can make it delete or overwrite server branches;
+// without --force the server refuses anything but adding commits.
 async function push(cwd) {
   const root = await rootOf(cwd);
   const st = await status(root);
-  if (st.upstream) await git(root, ['push'], { timeout: 180000 });
-  else await git(root, ['push', '-u', 'origin', 'HEAD'], { timeout: 180000 });
+  if (!st.branch || st.branch === '(detached)') throw new Error('Not on a branch: switch to one to push.');
+  const [remote, ...rest] = st.upstream ? st.upstream.split('/') : ['origin', st.branch];
+  const target = st.upstream ? rest.join('/') : st.branch;
+  if ((await git(root, ['config', '--get', `remote.${remote}.mirror`], { ok: [0, 1] })).trim() === 'true') throw new Error(`Refused: ${remote} is set up as a mirror, where a push can remove branches on the server. Push from a terminal if you mean it.`);
+  await git(root, ['push', ...(st.upstream ? [] : ['-u']), remote, `HEAD:refs/heads/${target}`], { timeout: 180000 });
   return status(root);
 }
 

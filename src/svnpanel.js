@@ -47,10 +47,32 @@ function traced(fn) {
 }
 function note(text) { trace.getStore()?.push({ cmd: text, out: '', ok: true }); }
 
+// Nothing here can remove or rewrite anything on the server: every svn call
+// is checked first. Only these commands run. Reaching the server they only
+// read, or commit your ticked files (commit), or make a new branch (copy, to
+// a branches/<name> that does not exist yet). delete only marks files of
+// this working copy (never a URL); no move, mkdir, import, lock, property
+// or log message (revprop) change, relocate, or forced overwrite.
+const ALLOWED = new Set(['info', 'status', 'diff', 'log', 'list', 'add', 'commit', 'update', 'switch', 'copy', 'merge', 'revert', 'resolve', 'delete', 'propget']);
+const isUrl = a => /^[a-z][a-z0-9+.-]*:\/\//i.test(a) || a.startsWith('^/');
+function serverSafe(args, paths = []) {
+  const [cmd, ...rest] = args;
+  const refuse = why => { throw new Error(`Refused: ${why}. The Git section never changes or removes anything on the SVN server except committing your files and making new branches.`); };
+  if (!ALLOWED.has(cmd)) refuse(`svn ${cmd} is not one of the commands this section runs`);
+  if (rest.some(a => /^--(revprop|with-revprop|relocate|ignore-ancestry|record-only|reintegrate)/.test(a))) refuse(`svn ${cmd} ${rest.filter(a => a.startsWith('--')).join(' ')}`);
+  if (rest.includes('--force') && !['add', 'delete'].includes(cmd)) refuse(`svn ${cmd} --force`);
+  if (['delete', 'add', 'revert', 'resolve', 'commit', 'update'].includes(cmd) && [...rest, ...paths].some(isUrl)) refuse(`svn ${cmd} of a server path`);
+  if (cmd === 'copy') {
+    const plain = rest.filter((a, i) => !a.startsWith('-') && rest[i - 1] !== '-m');
+    if (plain.length !== 2 || !plain.every(isUrl) || !/\/branches\/[\w.-]+$/.test(plain[1])) refuse('svn copy may only make a new branch under branches/');
+  }
+}
+
 // show: the paths a --targets file holds, for the Output log. partial: what
 // svn printed even when it failed on some paths (svn info of a file svn
 // does not know).
 function svn(cwd, args, { timeout = 60000, show = null, partial = false } = {}) {
+  try { serverSafe(args, show || []); } catch (err) { return Promise.reject(err); }
   return new Promise((resolve, reject) => {
     execFile('svn', ['--non-interactive', ...args], {
       cwd, timeout, windowsHide: true, maxBuffer: 256 * 1024 * 1024,
@@ -460,6 +482,9 @@ async function switchTo(cwd, name, create = false) {
     if ((await branches(cwd)).some(b => b.name === name)) throw new Error(`${name} already exists. Use Switch to go to it.`);
     await catchUp(cwd);
     sc = await scopeOf(cwd);
+    // Checked again just before: svn copy onto a branch that exists would
+    // put the copy inside it (a change to someone's branch).
+    if (await svn(sc.dir, ['info', branchUrl(sc, name)], { timeout: 30000 }).then(() => true, () => false)) throw new Error(`${name} already exists on the server. Use Switch to go to it.`);
     await svn(sc.dir, ['copy', `${branchUrl(sc, sc.branch)}@${sc.rev}`, branchUrl(sc, name), '-m', `Branch ${name} from ${sc.branch} (r${sc.rev})`], { timeout: 120000 });
   } else if (!(await branches(cwd)).some(b => b.name === name)) throw new Error('Pick a branch to switch to.');
   await svn(sc.dir, ['switch', '--accept', 'postpone', scopeUrl(sc, name), '.'], { timeout: 1800000 });
