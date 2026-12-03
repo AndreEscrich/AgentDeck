@@ -150,6 +150,22 @@ function popupMenu(items) {
   });
 }
 
+// Links in agent replies and tickets can point anywhere, so a click opens a
+// local document but never runs a program or script, and never reaches a
+// file on another computer (\\server\share): those show in Explorer instead.
+const RUNNABLE = /\.(exe|com|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|msi|msp|msc|scr|pif|cpl|hta|jar|lnk|url|reg|inf|scf|appref-ms|application|gadget|settingcontent-ms|library-ms|diagcab|sh|command|app|tool|workflow)$/i;
+function openLocal(file) {
+  if (typeof file !== 'string' || !file) return 'Not found';
+  const full = path.resolve(file);
+  if (/^(\\\\|\/\/)/.test(full)) return 'Files on other computers are not opened from links.';
+  if (!fs.existsSync(full)) return 'Not found';
+  if (fs.statSync(full).isFile() && RUNNABLE.test(full)) {
+    shell.showItemInFolder(full);
+    return '';
+  }
+  return shell.openPath(full);
+}
+
 // Shows a file selected in Explorer (Windows) or Finder (macOS). A folder
 // opens itself; a file that is gone (the task deleted it) opens the nearest
 // folder that still exists. target may be relative to cwd. Resolves with an
@@ -157,6 +173,7 @@ function popupMenu(items) {
 async function revealInFolder(target, cwd) {
   if (typeof target !== 'string' || !target) return 'Not found';
   const wanted = path.resolve(typeof cwd === 'string' ? cwd : '', target);
+  if (/^(\\\\|\/\/)/.test(wanted)) return 'Files on other computers are not opened from links.';
   let existing = wanted;
   while (!fs.existsSync(existing)) {
     const parent = path.dirname(existing);
@@ -317,7 +334,7 @@ function createWindow() {
     else if (/^file:/i.test(url)) {
       try {
         const file = require('url').fileURLToPath(url);
-        if (fs.existsSync(file)) shell.openPath(file);
+        openLocal(file);
       } catch { /* not a path we can open */ }
     }
   });
@@ -698,7 +715,7 @@ app.whenReady().then(() => {
   ipcMain.handle('assets:describe', (_e, cwd, file) => require('./unityassets').describeAsset(cwd, file).catch(err => ({ error: err.message })));
   ipcMain.handle('slash:list', (_e, cwd) => require('./slashcommands').list(cwd));
   // A file the diagram shows but the task did not change: open it in your editor.
-  ipcMain.handle('file:open', (_e, p) => (typeof p === 'string' && fs.existsSync(p) ? shell.openPath(p) : 'Not found'));
+  ipcMain.handle('file:open', (_e, p) => openLocal(p));
   ipcMain.handle('pmSkill:status', () => require('./hubplugin').status());
   ipcMain.handle('pmSkill:customize', () => require('./hubplugin').customize());
   ipcMain.handle('pmSkill:reveal', () => {
