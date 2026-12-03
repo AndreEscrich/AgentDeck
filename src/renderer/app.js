@@ -6101,6 +6101,7 @@ async function sendFromComposer() {
     const d = ensureDraft();
     if (!d.folder) {
       input.value = text;
+      autosize();
       await chooseFolder();
       return;
     }
@@ -6216,6 +6217,9 @@ let keyRepeats = 0;
 // changes size.
 function autosize() {
   const input = $('input');
+  // The / names drawn over the box follow its text: a sent message (the box
+  // emptied in code, with no input event) must not leave its names drawn.
+  if (input.value.includes('/') || document.querySelector('.slash-overlay:not(.hidden)')) updateSlashOverlay();
   if (!input.value) {
     input.style.height = '';
     return;
