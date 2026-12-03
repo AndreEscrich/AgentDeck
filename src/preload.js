@@ -47,6 +47,8 @@ contextBridge.exposeInMainWorld('deck', {
     log: (cwd, opts) => ipcRenderer.invoke('git:log', cwd, opts),
     show: (cwd, hash) => ipcRenderer.invoke('git:show', cwd, hash),
     discard: (cwd, files) => ipcRenderer.invoke('git:discard', cwd, files),
+    merge: (cwd, name) => ipcRenderer.invoke('git:merge', cwd, name),
+    abortMerge: cwd => ipcRenderer.invoke('git:abortMerge', cwd),
     message: (cwd, files) => ipcRenderer.invoke('git:message', cwd, files),
   },
   existingFiles: paths => ipcRenderer.invoke('fs:existing', paths),

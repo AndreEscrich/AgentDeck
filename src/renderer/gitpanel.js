@@ -4,8 +4,9 @@
 //
 // - The toolbar: Pull (with how many commits are new on the server), Push
 //   (commits the ticked files and sends them, or sends the commits not
-//   pushed yet), Switch and Branch (the branches: switch to one, or make a
-//   new one), Revert (throw away the ticked files' changes) and Refresh. The server is
+//   pushed yet), Switch, Branch and Merge (the branches: switch to one, make a
+//   new one, or merge one into this; while a merge waits for its conflicts,
+//   Abort merge), Revert (throw away the ticked files' changes) and Refresh. The server is
 //   asked for new commits (git fetch) when the section opens, every 3
 //   minutes while it is open, and on Refresh, so Pull's count is current
 //   without a Fetch button.
@@ -38,6 +39,8 @@ const GIT_TOOL_ICON = (() => {
     switch: svg('<path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/>'),
     branch: svg('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="16" cy="9" r="2"/><path d="M6 7v10M16 11c0 3-4 3-8.5 6"/><path d="M19 17v6M16 20h6"/>'),
     revert: svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>'),
+    merge: svg('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 7v10M6 7c0 4 6 5 10 5"/>'),
+    abort: svg('<circle cx="12" cy="12" r="8.5"/><path d="M9 9l6 6M15 9l-6 6"/>'),
     fetch: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>'),
     push: svg('<path d="M12 21V9M7 14l5-5 5 5"/><path d="M4 7V4h16v3"/>'),
     refresh: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>'),
@@ -306,6 +309,9 @@ class GitSection {
       sep(),
       this.tool('switch', 'Switch', b => this.branchMenu(b), { title: 'Switch to another branch' }),
       this.tool('branch', 'Branch', b => this.branchMenu(b, true), { title: 'Make a new branch from here' }),
+      st?.merging
+        ? this.tool('abort', 'Abort merge', () => this.abortMerge(), { hot: true, title: `Stop merging ${st.merging.from}: everything goes back to how it was before the merge` })
+        : this.tool('merge', 'Merge', b => this.branchMenu(b, false, true), { title: `Merge another branch into ${st?.branch || 'this one'}` }),
       this.tool('revert', 'Revert', () => this.revertTicked(), {
         disabled: !ticked, title: ticked ? `Throw away the changes of the ${ticked} ticked file${ticked === 1 ? '' : 's'}` : 'Nothing ticked to revert',
       }),
@@ -427,7 +433,14 @@ class GitSection {
     const scroll = this.fileList.scrollTop;
     this.fileList.replaceChildren();
     const conflicts = all.filter(f => f.kind === 'conflict');
-    if (conflicts.length) this.fileList.append(el('div', 'git-warn', `${conflicts.length} file${conflicts.length === 1 ? ' has' : 's have'} a merge conflict. Fix ${conflicts.length === 1 ? 'it' : 'them'} (or ask an agent to), then tick and commit.`));
+    const merging = this.status.merging;
+    if (merging) {
+      this.fileList.append(el('div', 'git-warn', conflicts.length
+        ? `Merging ${merging.from}: ${conflicts.length} file${conflicts.length === 1 ? ' has' : 's have'} a conflict (!). Fix ${conflicts.length === 1 ? 'it' : 'them'} (or ask an agent to), tick every file, then Push finishes the merge. Abort merge goes back to before it.`
+        : `Merging ${merging.from}: no conflicts left. Tick the files and Push to finish the merge.`));
+      // git's own message for the merge commit, until you write another.
+      if (!this.message.value.trim() && merging.message) { this.message.value = merging.message; this.renderToolbar(); }
+    } else if (conflicts.length) this.fileList.append(el('div', 'git-warn', `${conflicts.length} file${conflicts.length === 1 ? ' has' : 's have'} a merge conflict. Fix ${conflicts.length === 1 ? 'it' : 'them'} (or ask an agent to), then tick and commit.`));
     for (const f of files.slice(0, 400)) this.fileList.append(this.fileRow(f));
     if (files.length > 400) this.fileList.append(el('div', 'git-note', `${files.length - 400} more files not listed: pick a folder in Working copy.`));
     if (!all.length) this.fileList.append(el('div', 'git-note center', 'Nothing to commit: your files are the same as the last commit.'));
@@ -473,7 +486,7 @@ class GitSection {
   // again only when what it shows changed.
   renderPreview() {
     const p = this.preview;
-    const key = p ? JSON.stringify(p) + (p.commit ? '' : this.sig) : '';
+    const key = p ? JSON.stringify(p) + (p.commit ? '' : this.sig) : `none:${!!this.status?.files.length}`;
     if (key === this.previewKey && this.diff.body.children.length) return;
     this.previewKey = key;
     const { title, tools, body } = this.diff;
@@ -528,6 +541,13 @@ class GitSection {
   }
 
   // Revert in the toolbar: the ticked files' changes, after you confirm.
+  // Abort merge in the toolbar (while a merge waits for its conflicts).
+  abortMerge() {
+    const m = this.status?.merging;
+    if (!m || !confirm(`Stop merging ${m.from}?\n\nEverything goes back to how it was before the merge, conflict fixes included.`)) return;
+    this.run(`Abort merge of ${m.from}`, 'Aborting the merge…', () => window.deck.git.abortMerge(this.cwd), r => { if (!r?.error) this.message.value = ''; });
+  }
+
   revertTicked() {
     const files = (this.status?.files || []).filter(f => this.isTicked(f));
     if (!files.length) return;
@@ -653,12 +673,13 @@ class GitSection {
   // The branches: a filter box, then local branches (the current one first)
   // and the server's other branches. Enter on a name no branch has makes it.
   // make: opened by Branch, to make a new branch (the box asks for its name).
-  async branchMenu(anchor, make = false) {
+  // merge: opened by Merge: a click merges that branch into this one.
+  async branchMenu(anchor, make = false, merge = false) {
     document.querySelector('.git-menu')?.remove();
     const menu = el('div', 'git-menu');
     const search = document.createElement('input');
     search.type = 'search';
-    search.placeholder = make ? 'New branch name (Enter makes it)…' : 'Find or make a branch…';
+    search.placeholder = make ? 'New branch name (Enter makes it)…' : merge ? `Merge which branch into ${this.status?.branch || 'this one'}?` : 'Find or make a branch…';
     const list = el('div', 'git-menu-list');
     menu.append(search, list);
     document.body.append(menu);
@@ -674,6 +695,12 @@ class GitSection {
     if (branches?.error) { list.replaceChildren(el('div', 'git-note', branches.error)); return; }
     const pick = (name, create) => {
       close();
+      if (merge) {
+        const into = this.status?.branch || 'this branch';
+        if (!confirm(`Merge ${name} into ${into}?\n\nWith no conflicts git makes the merge commit at once (Push sends it). With conflicts it stops: fix them, then Push, or Abort merge.`)) return;
+        this.run(`Merge ${name} into ${into}`, `Merging ${name}…`, () => window.deck.git.merge(this.cwd, name));
+        return;
+      }
       if (create && !/^[\w./-]+$/.test(name)) { this.error = 'A branch name can have letters, digits, "-", "_", "." and "/" only.'; this.render(); return; }
       this.run(create ? `New branch ${name}` : `Switch to ${name}`, create ? `Making ${name}…` : `Switching to ${name}…`, () => window.deck.git.switchTo(this.cwd, name, create));
     };
@@ -681,7 +708,7 @@ class GitSection {
       const q = search.value.trim();
       const shown = branches.filter(b => !q || b.name.toLowerCase().includes(q.toLowerCase())).sort((a, b) => b.current - a.current).slice(0, 60);
       list.replaceChildren();
-      if (q && !branches.some(b => b.name === q || b.name.replace(/^[^/]+\//, '') === q)) {
+      if (q && !merge && !branches.some(b => b.name === q || b.name.replace(/^[^/]+\//, '') === q)) {
         const make = el('button', 'git-menu-item make');
         make.type = 'button';
         make.append(el('span', null, `+ New branch "${q}"`), el('span', 'git-meta', 'from here'));
@@ -697,7 +724,8 @@ class GitSection {
         item.onclick = () => { if (!b.current) pick(b.name, false); else close(); };
         list.append(item);
       }
-      if (!list.children.length) list.append(el('div', 'git-note', 'No branch has that name.'));
+      if (merge) for (const item of list.querySelectorAll('.git-menu-item.current')) item.remove();
+      if (!list.children.length || (merge && !list.querySelector('.git-menu-item'))) list.replaceChildren(el('div', 'git-note', 'No branch has that name.'));
     };
     search.oninput = draw;
     search.onkeydown = e => {

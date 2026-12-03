@@ -777,6 +777,8 @@ app.whenReady().then(() => {
     ipcMain.handle('git:log', wrap((cwd, opts) => gp().log(cwd, { all: !!opts?.all })));
     ipcMain.handle('git:show', wrap((cwd, hash) => gp().show(cwd, hash)));
     ipcMain.handle('git:discard', wrap((cwd, files) => gp().discard(cwd, files)));
+    ipcMain.handle('git:merge', wrap((cwd, name) => gp().merge(cwd, name)));
+    ipcMain.handle('git:abortMerge', wrap(cwd => gp().abortMerge(cwd)));
     ipcMain.handle('git:message', wrap(async (cwd, files) => {
       const [text, commits] = await Promise.all([gp().diff(cwd, files), gp().log(cwd).catch(() => [])]);
       if (!text.trim()) throw new Error('The ticked files have no changes to describe.');

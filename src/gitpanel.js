@@ -16,7 +16,7 @@ const { AsyncLocalStorage } = require('async_hooks');
 // pull, push, ...), each git call that writes is recorded with what git
 // printed, and the result carries that list as .log (an error as err.log).
 const trace = new AsyncLocalStorage();
-const WRITES = new Set(['add', 'commit', 'pull', 'push', 'fetch', 'switch', 'rm', 'restore']);
+const WRITES = new Set(['add', 'commit', 'pull', 'push', 'fetch', 'switch', 'rm', 'restore', 'merge']);
 function traced(fn) {
   return (...args) => {
     const log = [];
@@ -95,6 +95,15 @@ async function status(cwd) {
       res.files.push({ path: line.slice(2), kind: 'new', untracked: true, staged: false, unstaged: true });
     }
   }
+  // A merge that stopped for conflicts (or was not committed yet): which
+  // branch, and the message git prepared for its commit.
+  const mergeHead = (await git(root, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { ok: [0, 1] })).trim();
+  if (mergeHead) {
+    let msg = '';
+    try { msg = fs.readFileSync(path.resolve(root, (await git(root, ['rev-parse', '--git-path', 'MERGE_MSG'])).trim()), 'utf8'); } catch { /* none */ }
+    msg = msg.split(/\r?\n/).filter(l => !l.startsWith('#')).join('\n').trim();
+    res.merging = { message: msg, from: (/^Merge (?:remote-tracking )?branch '([^']+)'/.exec(msg) || [])[1] || mergeHead.slice(0, 7) };
+  }
   // Lines added and removed since the last commit (binary files left out;
   // new files count all their lines, up to 2 MB each).
   res.added = 0;
@@ -153,8 +162,20 @@ async function commit(cwd, files, message) {
   // Only files with changes not staged yet need git add (a deletion that is
   // already staged has no file left for git add to find).
   const toAdd = st.files.filter(f => f.unstaged && list.includes(f.path)).map(f => f.path);
+  // A conflict still marked in a file (<<<<<<<) is not fixed yet.
+  for (const f of st.files.filter(x => x.kind === 'conflict' && list.includes(x.path))) {
+    let text = '';
+    try { text = fs.readFileSync(path.join(root, f.path), 'utf8'); } catch { /* deleted: fine */ }
+    if (/^(<{7}|>{7}) /m.test(text)) throw new Error(`${f.path} still has conflict markers (<<<<<<<). Fix it first.`);
+  }
   if (toAdd.length) await git(root, ['add', '-A', '--', ...toAdd]);
-  await git(root, ['commit', '-m', String(message).trim(), '--only', '--', ...list]);
+  // Finishing a merge commits everything the merge brought in, so it cannot
+  // be limited to some files; every conflict has to be fixed and ticked.
+  if (st.merging) {
+    const left = st.files.filter(f => f.kind === 'conflict' && !list.includes(f.path));
+    if (left.length) throw new Error(`Fix and tick every conflict to finish the merge (${left.length} left: ${left.slice(0, 3).map(f => f.path).join(', ')}${left.length > 3 ? ', …' : ''}).`);
+    await git(root, ['commit', '-m', String(message).trim()]);
+  } else await git(root, ['commit', '-m', String(message).trim(), '--only', '--', ...list]);
   return status(root);
 }
 
@@ -225,8 +246,30 @@ async function switchTo(cwd, name, create = false) {
   return status(root);
 }
 
-// The last commits: [{ hash, author, when, subject, pushed }]; pushed is
-// false for the commits the upstream does not have yet.
+// Merges another branch (yours or the server's) into the current one. With
+// no conflicts git commits the merge itself (push it with Push); with
+// conflicts it stops, status says merging, and the files show as conflicts.
+async function merge(cwd, name) {
+  const root = await rootOf(cwd);
+  name = String(name || '').trim();
+  if (!name || name.startsWith('-') || !(await branches(root)).some(b => b.name === name)) throw new Error('Pick a branch to merge.');
+  try {
+    await git(root, ['merge', '--no-edit', name], { timeout: 180000 });
+  } catch (err) {
+    const st = await status(root);
+    if (st.merging) { note(`Conflicts: fix the files marked !, tick them, then Push to finish the merge (or Abort merge)`); return st; }
+    throw err;
+  }
+  return status(root);
+}
+
+// Stops a merge that has conflicts: everything goes back to before it.
+async function abortMerge(cwd) {
+  const root = await rootOf(cwd);
+  await git(root, ['merge', '--abort']);
+  return status(root);
+}
+
 // The last commits: of the current branch, or with all: true of every
 // branch (yours and the server's) and tag, newest first, each with the
 // branch it was found on (git log --source). pushed: false for a commit no
@@ -284,5 +327,5 @@ async function discard(cwd, files) {
 
 module.exports = {
   status, diff, branches, log, show,
-  commit: traced(commit), commitAndPush: traced(commitAndPush), pull: traced(pull), push: traced(push), fetch: traced(fetch), switchTo: traced(switchTo), discard: traced(discard),
+  commit: traced(commit), commitAndPush: traced(commitAndPush), pull: traced(pull), push: traced(push), fetch: traced(fetch), switchTo: traced(switchTo), discard: traced(discard), merge: traced(merge), abortMerge: traced(abortMerge),
 };
