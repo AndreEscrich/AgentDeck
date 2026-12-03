@@ -240,11 +240,29 @@ async function branches(cwd) {
 
 // Switches to a branch: a remote one gets a local branch that tracks it;
 // create makes a new branch from here.
+// Before a new branch: get the server's newest commits for the current
+// branch, so the new one starts from them. Only a fast-forward (nothing of
+// yours the server lacks; uncommitted changes stay if they don't overlap).
+// Anything else leaves things as they are and says why in the Output log.
+async function catchUp(root) {
+  const st = await status(root);
+  if (!st.upstream) return;
+  const remote = st.upstream.split('/')[0];
+  try { await git(root, ['fetch', remote], { timeout: 30000 }); }
+  catch { note('Could not reach the server: the new branch starts from your copy'); return; }
+  const now = await status(root);
+  if (!now.behind) return;
+  const n = `${now.behind} new commit${now.behind === 1 ? '' : 's'}`;
+  if (now.ahead) { note(`${now.branch} has commits of yours the server lacks and the server has ${n}: not pulled, so the new branch starts from your copy. Pull to combine them.`); return; }
+  try { await git(root, ['merge', '--ff-only', '@{u}']); note(`Got the ${n} from ${now.upstream} first`); }
+  catch { note(`Could not get the ${n} from ${now.upstream} (your uncommitted changes touch the same files): the new branch starts from your copy`); }
+}
+
 async function switchTo(cwd, name, create = false) {
   const root = await rootOf(cwd);
   name = String(name || '').trim();
   if (!name || name.startsWith('-')) throw new Error('Give a branch name.');
-  if (create) await git(root, ['switch', '-c', name]);
+  if (create) { await catchUp(root); await git(root, ['switch', '-c', name]); }
   else if (/^[^/]+\//.test(name) && (await branches(root)).some(b => b.remote && b.name === name)) {
     await git(root, ['switch', '--track', name]);
   } else await git(root, ['switch', name]);
