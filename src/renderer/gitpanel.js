@@ -192,8 +192,8 @@ class GitSection {
     const list = el('div', 'git-files');
     for (const f of files.slice(0, 400)) list.append(...this.fileRow(f));
     if (files.length > 400) list.append(el('div', 'git-note', `${files.length - 400} more files not listed.`));
-    box.append(list);
-    if (files.length) box.append(this.commitBox());
+    if (files.length) box.append(list, this.commitBox());
+    else box.append(el('div', 'git-note', 'Nothing to commit: your files are the same as the last commit.'));
     return box;
   }
 
