@@ -668,12 +668,15 @@ app.whenReady().then(() => {
   ipcMain.handle('providers:limited', (_e, provider, untilMs) => setProviderLimited(provider, untilMs));
   ipcMain.handle('app:version', () => appVersion());
   ipcMain.handle('update:latest', () => latestUpdate);
+  ipcMain.handle('update:blocked', () => updateBlocked);
   // Settings → Check for updates: a look right now. The dev copy does not
   // update itself (it is on the dev branch), so it only says so.
   ipcMain.handle('update:check', async () => {
     if ((await appVersion()).dev) return { dev: true };
     const found = await lookNow().catch(() => undefined);
-    return found === undefined ? { offline: true } : { found: found || null };
+    if (found !== undefined) return { found: found || null };
+    const p = updates.problem();
+    return p?.kind === 'access' ? { noAccess: true, remote: p.remote } : { offline: true };
   });
   ipcMain.handle('app:changelog', () => updates.changelog(app.getAppPath()));
   ipcMain.handle('update:apply', () => applyUpdate());
@@ -952,6 +955,7 @@ function allowStop(event) {
 let startHead = null;
 try { startHead = require('child_process').execFileSync('git', ['-C', app.getAppPath(), 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null; } catch { /* not a git folder */ }
 let latestUpdate = null;
+let updateBlocked = null;
 let lookForUpdate = () => {};
 let looking = null;
 // One look at GitHub (a look already running is shared, so two never fetch
@@ -964,6 +968,13 @@ function lookNow() {
     if (found !== undefined && JSON.stringify(found) !== JSON.stringify(latestUpdate)) {
       latestUpdate = found;
       send('update:available', found);
+    }
+    // GitHub refusing this copy (a private repository without access) shows
+    // in the title bar; being offline for a moment does not.
+    const blocked = updates.problem()?.kind === 'access' ? updates.problem() : null;
+    if (JSON.stringify(blocked) !== JSON.stringify(updateBlocked)) {
+      updateBlocked = blocked;
+      send('update:blocked', blocked);
     }
     return found;
   }).finally(() => { looking = null; });

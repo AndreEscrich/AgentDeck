@@ -11,6 +11,26 @@ const run = (dir, args, timeout = 30000) => new Promise(resolve => {
     (err, out) => resolve(err ? null : out.trim()));
 });
 
+// Why the last look at GitHub failed, or null when it worked:
+// { kind: 'access', remote } when GitHub refused this copy (the repository
+// is private and git here has no login for it, or the login has no access),
+// { kind: 'offline' } when GitHub could not be reached at all.
+let problem = null;
+const ACCESS = /authentication failed|repository not found|could not read (username|password)|terminal prompts disabled|permission denied|access denied|returned error: 40[13]|invalid username or password|not authorized|requested url returned error: 404/i;
+async function fetchMaster(dir) {
+  const err = await new Promise(resolve => {
+    execFile('git', ['-C', dir, 'fetch', '-q', 'origin', 'master'], { timeout: 60000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }, windowsHide: true },
+      (e, _out, stderr) => resolve(e ? `${stderr || ''} ${e.message || ''}` : null));
+  });
+  if (err == null) { problem = null; return true; }
+  if (ACCESS.test(err)) {
+    // The address without any login in it (https://user:token@… stays private).
+    const remote = ((await run(dir, ['remote', 'get-url', 'origin'])) || '').replace(/\/\/[^/@]*@/, '//');
+    problem = { kind: 'access', remote };
+  } else problem = { kind: 'offline' };
+  return false;
+}
+
 // The packages in package-lock.json at a commit, without the app's own
 // version number, which changes with every release (as in promote.js).
 async function packagesAt(dir, rev) {
@@ -36,7 +56,7 @@ async function packagesAt(dir, rev) {
 async function check(dir, startHead = null) {
   if (await run(dir, ['rev-parse', '--abbrev-ref', 'HEAD']) !== 'master') return null;
   const local = await sinceStart(dir, startHead);
-  if (await run(dir, ['fetch', '-q', 'origin', 'master'], 60000) == null) return local || undefined;
+  if (!await fetchMaster(dir)) return local || undefined;
   // Only a plain step forward: a copy with commits of its own is left alone.
   if (await run(dir, ['merge-base', '--is-ancestor', 'HEAD', 'origin/master']) == null) return local;
   const behind = Number(await run(dir, ['rev-list', '--count', 'HEAD..origin/master']));
@@ -128,4 +148,4 @@ async function changelog(dir, { releases = 20 } = {}) {
   return entries;
 }
 
-module.exports = { check, apply, installAndRelaunch, changelog };
+module.exports = { check, apply, installAndRelaunch, changelog, problem: () => problem };

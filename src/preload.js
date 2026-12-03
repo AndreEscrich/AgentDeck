@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld('deck', {
   changelog: () => ipcRenderer.invoke('app:changelog'),
   applyUpdate: () => ipcRenderer.invoke('update:apply'),
   onUpdate: fn => on('update:available', fn),
+  updateBlocked: () => ipcRenderer.invoke('update:blocked'),
+  onUpdateBlocked: fn => on('update:blocked', fn),
   fetchUsage: () => ipcRenderer.invoke('usage:fetch'),
   fetchCodexUsage: () => ipcRenderer.invoke('codex:usage'),
   // { spentUsd, limitUsd, resetsAt } of Tactile Create Art, { expired }, { error } or null.

@@ -459,6 +459,7 @@ function openSettings(config, { onSaved } = {}) {
     const r = await window.deck.checkUpdate().catch(() => ({ offline: true }));
     updateBtn.disabled = false;
     if (r.dev) updateNote.textContent = 'This is the dev copy: it does not update itself. Promote from the dev folder instead.';
+    else if (r.noAccess) updateNote.textContent = updateBlockedHelp(r.remote).join(' ');
     else if (r.offline) updateNote.textContent = 'GitHub could not be reached. Try again in a moment.';
     else if (!r.found) updateNote.textContent = `You have the latest version (${$('app-version').textContent}).`;
     else {

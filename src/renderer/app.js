@@ -4152,6 +4152,65 @@ function offerUpdate() {
   };
 }
 
+// GitHub refused this copy when it looked for updates (the repository is
+// private and git here has no login with access): a red "Can't get updates"
+// next to the version, so updates never just stop without a word. A click
+// says why and what to do; it goes away by itself once a look works again.
+let updateBlocked = null;
+window.deck.onUpdateBlocked(showUpdateBlocked);
+window.deck.updateBlocked().then(showUpdateBlocked).catch(() => {});
+function showUpdateBlocked(info) {
+  updateBlocked = info || null;
+  const btn = $('app-update-blocked');
+  btn.classList.toggle('hidden', !updateBlocked);
+  btn.title = 'GitHub refused this copy, so it gets no new versions. Click for what to do.';
+}
+$('app-update-blocked').onclick = () => showUpdateBlockedCard();
+function updateBlockedHelp(remote) {
+  const repo = /github\.com[:/](.+?)(\.git)?$/i.exec(remote || '')?.[1] || 'Agent Hub';
+  return [
+    `GitHub would not let this copy read ${repo}, so Agent Hub cannot get new versions. Most likely the repository is private and git on this computer is not signed in with an account that has access.`,
+    `Ask the owner to give your GitHub account access. Then sign git in once: in a terminal run gh auth login, or git fetch in the Agent Hub folder and sign in when git asks. Then click Check again.`,
+  ];
+}
+function showUpdateBlockedCard() {
+  if (document.querySelector('.quit-modal')) return;
+  sfx('open');
+  const overlay = el('div', 'quit-modal');
+  const card = el('div', 'quit-card update-blocked-card');
+  card.appendChild(el('div', 'quit-title', "Agent Hub can't get updates"));
+  const texts = updateBlockedHelp(updateBlocked?.remote).map(t => el('p', 'quit-text', t));
+  card.append(...texts);
+  const buttons = el('div', 'quit-buttons');
+  const closeBtn = el('button', 'quit-stay', 'Close');
+  const again = el('button', 'quit-go', 'Check again');
+  buttons.append(closeBtn, again);
+  card.appendChild(buttons);
+  overlay.appendChild(card);
+  document.body.appendChild(overlay);
+  requestAnimationFrame(() => overlay.classList.add('show'));
+  again.focus();
+  const shut = () => {
+    document.removeEventListener('keydown', onKey, true);
+    overlay.classList.remove('show');
+    setTimeout(() => overlay.remove(), 200);
+  };
+  const onKey = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); shut(); } };
+  document.addEventListener('keydown', onKey, true);
+  closeBtn.onclick = shut;
+  overlay.onclick = e => { if (e.target === overlay) shut(); };
+  again.onclick = async () => {
+    again.disabled = true;
+    again.textContent = 'Checking…';
+    const r = await window.deck.checkUpdate().catch(() => ({ offline: true }));
+    again.disabled = false;
+    again.textContent = 'Check again';
+    if (r.noAccess) texts[0].textContent = 'GitHub still refuses this copy. ' + updateBlockedHelp(r.remote)[0];
+    else if (r.offline) texts[0].textContent = 'GitHub could not be reached just now. Check your network and try again.';
+    else shut();
+  };
+}
+
 // The changelog: click the version next to the title. It comes from git
 // (see changelog in updates.js): each release with its changes, newest first.
 $('app-version').onclick = () => showChangelog();

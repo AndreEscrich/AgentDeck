@@ -213,6 +213,13 @@ body.history-open #drawer-backdrop { opacity: 1; pointer-events: auto; }
 #app-update:hover:not(:disabled) { background: var(--bg-hover); }
 #app-update:disabled { opacity: 0.6; cursor: default; }
 #app-update.failed { color: var(--err); }
+#app-update-blocked {
+  -webkit-app-region: no-drag; flex-shrink: 0; align-self: center;
+  font-size: 11px; font-family: var(--mono); padding: 1px 8px; border-radius: 99px;
+  color: var(--err); background: transparent; border: 1px solid currentColor; cursor: pointer;
+}
+#app-update-blocked:hover { background: var(--bg-hover); }
+.update-blocked-card .quit-text + .quit-text { margin-top: 8px; }
 .subtitle-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
 #view-subtitle { font-size: 12px; color: var(--text-faint); font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 /* Show in Explorer / Finder, next to the path (renderRevealButton in app.js) */
