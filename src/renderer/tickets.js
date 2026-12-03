@@ -747,6 +747,19 @@ class TicketsView {
     return f.statusShow.has(cat) && !f.hiddenNames.has(String(t.status || '').toLowerCase());
   }
 
+  // A row of the list. A story you are only in through a subtask (Sprint)
+  // goes by your subtasks in it, once they are read: it shows while one of
+  // them passes the status filter, so with Done hidden it goes away when your
+  // subtasks are done, whatever the story's own status is.
+  showsRow(t) {
+    if (!t.viaSubtask || this.list !== 'sprint') return this.shows(t);
+    const items = this.subs.get(t.key)?.items;
+    if (!items) return this.shows(t);
+    const me = this.data.sprint?.me;
+    const mine = items.filter(s => !me || s.assigneeId === me);
+    return mine.length ? mine.some(s => this.shows(s)) : this.shows(t);
+  }
+
   renderTypes() {
     this.renderFilterBtn();
   }
@@ -762,7 +775,7 @@ class TicketsView {
     const sprintOk = t => this.list !== 'all' || this.sprintPick === null || (this.sprintPick === '' ? !t.sprint : t.sprint === this.sprintPick);
     const words = this.titleQ.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const titleOk = t => words.every(w => t.title.toLowerCase().includes(w));
-    const shown = this.items().filter(t => inReview(t) && (this.type === null || (t.type || 'Other') === this.type) && this.shows(t) && whoOk(t) && sprintOk(t) && titleOk(t)
+    const shown = this.items().filter(t => inReview(t) && (this.type === null || (t.type || 'Other') === this.type) && this.showsRow(t) && whoOk(t) && sprintOk(t) && titleOk(t)
       && (!q || `${t.key} ${t.title} ${t.epic} ${t.sprint} ${t.assignee || 'unassigned'}`.toLowerCase().includes(q)));
     const columns = this.columns();
     // A column's sort, or none (col null): then the tickets go by title,
@@ -1083,7 +1096,9 @@ class TicketsView {
     if (r?.notConnected) return this.setConnected({ connected: false });
     const now = this.subs.get(key) || {};
     this.subs.set(key, Array.isArray(r) ? { items: r, loading: false } : { ...now, loading: false, error: r?.error || 'PM sent no subtasks.' });
-    if (this.expanded.has(key)) this.renderList();
+    // A story you are only in through a subtask shows or hides by its
+    // subtasks (showsRow), so the list draws again for it too.
+    if (this.expanded.has(key) || this.items().some(t => t.key === key && t.viaSubtask)) this.renderList();
   }
 
   // ---------- statuses ----------
