@@ -731,7 +731,7 @@ class GitSection {
       }
       // Branch only names a new branch: no list to pick from.
       if (make) {
-        if (!q) list.append(el('div', 'git-note', `Type a name, then Enter. ${this.status?.upstream ? `${this.status.branch} first gets the server's newest commits, then ` : ''}you switch to the new branch, and your uncommitted changes come with you.`));
+        if (!q) list.append(el('div', 'git-note', `Type a name, then Enter. ${this.status?.upstream ? `${this.status.branch} first gets the server's newest commits (if they conflict, no branch is made), then ` : ''}you switch to the new branch, and your uncommitted changes come with you.`));
         else if (taken) list.append(el('div', 'git-note', `${taken.name.replace(/^origin\//, '')} already exists. Use Switch to go to it.`));
         return;
       }

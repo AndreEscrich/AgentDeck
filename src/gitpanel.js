@@ -240,22 +240,30 @@ async function branches(cwd) {
 
 // Switches to a branch: a remote one gets a local branch that tracks it;
 // create makes a new branch from here.
-// Before a new branch: get the server's newest commits for the current
-// branch, so the new one starts from them. Only a fast-forward (nothing of
-// yours the server lacks; uncommitted changes stay if they don't overlap).
-// Anything else leaves things as they are and says why in the Output log.
+// Before a new branch: the current branch must be up to date with the
+// server, so the new one starts from its newest commits. Gets them (a
+// fast-forward, or a merge when you also have commits the server lacks);
+// if that can't be done cleanly, nothing changes and the branch is not made.
 async function catchUp(root) {
   const st = await status(root);
-  if (!st.upstream) return;
+  if (!st.upstream) return; // never pushed: nothing on the server to be behind
   const remote = st.upstream.split('/')[0];
   try { await git(root, ['fetch', remote], { timeout: 30000 }); }
-  catch { note('Could not reach the server: the new branch starts from your copy'); return; }
+  catch { throw new Error(`Branch not made: could not reach the server to check ${st.branch} is up to date. Try again when you are online.`); }
   const now = await status(root);
   if (!now.behind) return;
   const n = `${now.behind} new commit${now.behind === 1 ? '' : 's'}`;
-  if (now.ahead) { note(`${now.branch} has commits of yours the server lacks and the server has ${n}: not pulled, so the new branch starts from your copy. Pull to combine them.`); return; }
-  try { await git(root, ['merge', '--ff-only', '@{u}']); note(`Got the ${n} from ${now.upstream} first`); }
-  catch { note(`Could not get the ${n} from ${now.upstream} (your uncommitted changes touch the same files): the new branch starts from your copy`); }
+  if (!now.ahead) {
+    try { await git(root, ['merge', '--ff-only', '@{u}']); }
+    catch { throw new Error(`Branch not made: the server has ${n} on ${now.branch}, and your uncommitted changes touch the same files. Commit or revert those files, then try again.`); }
+  } else {
+    try { await git(root, ['merge', '--no-edit', '@{u}']); }
+    catch {
+      await git(root, ['merge', '--abort'], { ok: [0, 1, 128] }).catch(() => {});
+      throw new Error(`Branch not made: ${now.branch} and the server both have new commits, and they conflict. Pull to merge them and fix the conflicts, then make the branch.`);
+    }
+  }
+  note(`Got the ${n} from ${now.upstream} first`);
 }
 
 async function switchTo(cwd, name, create = false) {
