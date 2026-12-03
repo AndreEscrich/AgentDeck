@@ -687,6 +687,12 @@ class GitSection {
     search.placeholder = make ? 'New branch name (Enter makes it)…' : merge ? `Merge which branch into ${this.status?.branch || 'this one'}?` : 'Find or make a branch…';
     const list = el('div', 'git-menu-list');
     menu.append(search, list);
+    // Branch: say up front which branch the new one starts from.
+    if (make) {
+      const from = el('div', 'git-menu-from');
+      from.append(el('span', null, 'New branch from'), el('span', 'git-menu-from-name', this.status?.branch || 'this commit'));
+      menu.prepend(from);
+    }
     document.body.append(menu);
     const r = anchor.getBoundingClientRect();
     menu.style.left = `${Math.min(r.left, innerWidth - 340)}px`;
@@ -719,13 +725,13 @@ class GitSection {
       if (q && !merge && !taken) {
         const make = el('button', 'git-menu-item make');
         make.type = 'button';
-        make.append(el('span', null, `+ New branch "${q}"`), el('span', 'git-meta', `from ${this.status?.branch || 'here'}`));
+        make.append(el('span', null, `+ Make "${q}"`), el('span', 'git-meta', `from ${this.status?.branch || 'here'}`));
         make.onclick = () => pick(q, true);
         list.append(make);
       }
       // Branch only names a new branch: no list to pick from.
       if (make) {
-        if (!q) list.append(el('div', 'git-note', `Type a name. The new branch starts from ${this.status?.branch || 'where you are'} and you switch to it.`));
+        if (!q) list.append(el('div', 'git-note', 'Type a name, then Enter. You switch to the new branch, and your uncommitted changes come with you.'));
         else if (taken) list.append(el('div', 'git-note', `${taken.name.replace(/^origin\//, '')} already exists. Use Switch to go to it.`));
         return;
       }
