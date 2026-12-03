@@ -4791,6 +4791,10 @@ input.tickets-assist-input:focus { outline: none; border-color: var(--accent); }
 .git-menu-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
 .git-menu-from { display: flex; align-items: baseline; gap: 8px; padding: 2px 4px 8px; font-size: 12px; color: var(--text-dim); }
 .git-menu-from-name { padding: 1px 8px; border-radius: 6px; background: var(--bg-hover); color: var(--accent); font-family: var(--mono); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.git-menu-behind { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; padding: 7px 9px; border-radius: 8px; background: color-mix(in srgb, var(--busy) 14%, transparent); color: var(--text); font-size: 12px; line-height: 1.4; }
+.git-menu-behind > span { flex: 1; }
+.git-menu-behind-pull { flex: none; padding: 4px 10px; border: none; border-radius: 6px; background: var(--accent); color: var(--accent-text); font-size: 12px; font-weight: 600; cursor: pointer; }
+.git-menu-behind-pull:hover { filter: brightness(1.1); }
 .git-menu-tag { flex: none; padding: 0 6px; border-radius: 999px; background: var(--bg-hover); color: var(--text-faint); font-size: 10.5px; line-height: 16px; }
 .git-menu-group { padding: 8px 9px 3px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-faint); }
 .git-meta { font-size: 11px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }

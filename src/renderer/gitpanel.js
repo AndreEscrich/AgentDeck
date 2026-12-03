@@ -692,6 +692,23 @@ class GitSection {
       const from = el('div', 'git-menu-from');
       from.append(el('span', null, 'New branch from'), el('span', 'git-menu-from-name', this.status?.branch || 'this commit'));
       menu.prepend(from);
+      // Behind the server: the new branch would start without those
+      // commits. Offer to pull first, then come back here to name it.
+      const behind = this.status?.behind || 0;
+      if (behind) {
+        const warn = el('div', 'git-menu-behind');
+        const pull = el('button', 'git-menu-behind-pull', 'Pull first');
+        pull.type = 'button';
+        pull.onclick = () => {
+          close();
+          this.run('Pull', 'Pulling…', () => window.deck.git.pull(this.cwd), r => {
+            if (r?.error) return;
+            setTimeout(() => { const b = [...this.toolbar.querySelectorAll('button')].find(x => x.textContent.trim() === 'Branch'); if (b) this.branchMenu(b, true); }, 0);
+          });
+        };
+        warn.append(el('span', null, `${this.status.branch} is ${behind} commit${behind === 1 ? '' : 's'} behind the server. The new branch would start without ${behind === 1 ? 'it' : 'them'}.`), pull);
+        from.after(warn);
+      }
     }
     document.body.append(menu);
     const r = anchor.getBoundingClientRect();
