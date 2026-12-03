@@ -745,7 +745,7 @@ app.whenReady().then(() => {
   // result, or with { error } when git refused.
   {
     const gp = () => require('./gitpanel');
-    const wrap = fn => (_e, ...args) => fn(...args).catch(err => ({ error: String(err?.message || err) }));
+    const wrap = fn => (_e, ...args) => fn(...args).catch(err => ({ error: String(err?.message || err), log: err?.log || null }));
     ipcMain.handle('git:status', wrap(cwd => gp().status(cwd)));
     ipcMain.handle('git:diff', wrap((cwd, files) => gp().diff(cwd, files)));
     ipcMain.handle('git:commit', wrap((cwd, files, message) => gp().commit(cwd, files, message)));

@@ -10,6 +10,22 @@
 const { execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const { AsyncLocalStorage } = require('async_hooks');
+
+// The Output panel: while a command that changes something runs (commit,
+// pull, push, ...), each git call that writes is recorded with what git
+// printed, and the result carries that list as .log (an error as err.log).
+const trace = new AsyncLocalStorage();
+const WRITES = new Set(['add', 'commit', 'pull', 'push', 'fetch', 'switch', 'rm', 'restore']);
+function traced(fn) {
+  return (...args) => {
+    const log = [];
+    return trace.run(log, async () => {
+      try { return { ...(await fn(...args)), log }; } catch (err) { err.log = log; throw err; }
+    });
+  };
+}
+function note(text) { trace.getStore()?.push({ cmd: text, out: '', ok: true }); }
 
 function git(cwd, args, { timeout = 60000, ok = [0] } = {}) {
   return new Promise((resolve, reject) => {
@@ -18,6 +34,10 @@ function git(cwd, args, { timeout = 60000, ok = [0] } = {}) {
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' },
     }, (err, stdout, stderr) => {
       const code = err ? (typeof err.code === 'number' ? err.code : -1) : 0;
+      const log = trace.getStore();
+      if (log && WRITES.has(args[0])) {
+        log.push({ cmd: 'git ' + args.map(a => (/[\s"']/.test(a) ? JSON.stringify(a) : a)).join(' '), out: (String(stdout || '') + String(stderr || '')).trim().slice(-4000), ok: ok.includes(code) });
+      }
       if (ok.includes(code)) resolve(stdout);
       else {
         // git's "hint:" lines only repeat advice; the error is in the rest.
@@ -216,18 +236,21 @@ async function discard(cwd, files) {
   const want = new Set((files || []).map(f => safePath(root, f)));
   const pick = st.files.filter(f => want.has(f.path));
   const { shell } = require('electron');
-  for (const f of pick.filter(x => x.untracked)) await shell.trashItem(path.join(root, f.path));
+  for (const f of pick.filter(x => x.untracked)) { await shell.trashItem(path.join(root, f.path)); note(`Moved ${f.path} to the Trash`); }
   const tracked = pick.filter(f => !f.untracked);
   // Added files (and a rename's new path) leave the index and go to the
   // Trash; a rename's old path comes back from the last commit.
   const added = tracked.filter(f => f.kind === 'new' || f.from);
   if (added.length) {
     await git(root, ['rm', '--cached', '-q', '--', ...added.map(f => f.path)]);
-    for (const f of added) if (fs.existsSync(path.join(root, f.path))) await shell.trashItem(path.join(root, f.path));
+    for (const f of added) if (fs.existsSync(path.join(root, f.path))) { await shell.trashItem(path.join(root, f.path)); note(`Moved ${f.path} to the Trash`); }
   }
   const rest = tracked.filter(f => f.kind !== 'new').map(f => f.from || f.path);
   if (rest.length) await git(root, ['restore', '--source=HEAD', '--staged', '--worktree', '--', ...rest]);
   return status(root);
 }
 
-module.exports = { status, diff, commit, pull, push, fetch, branches, switchTo, log, show, discard };
+module.exports = {
+  status, diff, branches, log, show,
+  commit: traced(commit), pull: traced(pull), push: traced(push), fetch: traced(fetch), switchTo: traced(switchTo), discard: traced(discard),
+};
