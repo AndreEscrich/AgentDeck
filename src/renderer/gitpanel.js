@@ -1,29 +1,49 @@
 // The Git section of a repository on the Hub: a click on the branch name in
 // the repository's header opens it under the header, above the agents
-// (which move down). It is laid out like TactileSVN, in panels:
+// (which move down). It is laid out like TactileSVN:
 //
-// - The bar: the branch (a click lists the branches: switch to one, or make
-//   a new one), Fetch, Pull (with how many commits are new on the server),
-//   Push (with how many of yours are not there yet) and Refresh.
-// - Working copy (left): where the repository is, its branch and server
-//   branch, what is to push and pull, and the folders with changes (a click
-//   on one shows only its files in Changes).
-// - Changes (middle): each changed file with a tick box; a click shows its
-//   diff in the preview under the list, ↶ throws its changes away (after you
-//   confirm; new files go to the Trash). "Review all" shows every diff as a
-//   Changes card. Under it, the commit box: a message (✦ Write asks Haiku to
-//   write it from the ticked files' diff) and Commit, which commits only the
+// - The toolbar: Pull (with how many commits are new on the server), Commit,
+//   Review (every diff), Switch and Branch (the branches: switch to one, or
+//   make a new one), Revert (throw away the ticked files' changes), then
+//   Fetch, Push (with how many of yours are not there yet) and Refresh.
+// - Working copy (left): the repository and its folders with changes, as a
+//   tree with counts; a click on a folder shows only its files in Changes.
+// - Changes (middle): each changed file with a tick box, its kind (M, A, D,
+//   R, !), name and folder; a filter box and a sort (by status or by path);
+//   ↶ throws one file's changes away (after you confirm; new files go to the
+//   Trash). Under it, the commit box: a message (✦ Write asks Haiku to write
+//   it from the ticked files' diff) and Commit, which commits only the
 //   ticked files.
-// - Recent commits (right): the last commits; ↑ marks the ones not pushed
-//   yet. A click shows what the commit changed, in the preview.
-// - Output (bottom): each command you ran here (commit, pull, push, ...),
-//   with the git commands it ran and what git printed.
+// - Diff (right): the clicked file's diff, a commit's changes, or every
+//   change (Review).
+// - Output (bottom left): each command you ran here, with the git commands
+//   it ran and what git printed.
+// - Recent commits (bottom right): the last commits by day; ↑ marks the ones
+//   not pushed yet. A click shows what the commit changed in Diff.
+// - The status bar: the repository, branch, last commit, changes and
+//   conflicts, and when git was last read.
 //
 // The commands run in the main process (src/gitpanel.js). Push and pull use
 // your own git setup (credential helper or SSH key); nothing force-pushes.
 
 const GIT_ICON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.4"/><circle cx="6" cy="18" r="2.4"/><circle cx="18" cy="12" r="2.4"/><path d="M6 8.4v7.2M15.6 12H12a6 6 0 0 1-6-6"/></svg>';
 const GIT_KIND = { mod: ['M', 'Changed'], new: ['A', 'New'], del: ['D', 'Deleted'], ren: ['R', 'Renamed'], conflict: ['!', 'Conflict: fix it, then commit'] };
+// The toolbar's icons, drawn like TactileSVN's (a line icon over the label).
+const GIT_TOOL_ICON = (() => {
+  const svg = d => `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  return {
+    pull: svg('<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v3h16v-3"/>'),
+    commit: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
+    review: svg('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>'),
+    switch: svg('<path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/>'),
+    branch: svg('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="16" cy="9" r="2"/><path d="M6 7v10M16 11c0 3-4 3-8.5 6"/><path d="M19 17v6M16 20h6"/>'),
+    revert: svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>'),
+    fetch: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>'),
+    push: svg('<path d="M12 21V9M7 14l5-5 5 5"/><path d="M4 7V4h16v3"/>'),
+    refresh: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>'),
+    folder: svg('<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/>'),
+  };
+})();
 // The Output panel's entries, per repository folder, kept while the app runs
 // (closing and opening the section keeps them).
 const GIT_OUTPUT = new Map();
@@ -36,38 +56,69 @@ class GitSection {
     this.onStatus = onStatus;
     this.status = null;
     this.ticked = null;       // paths ticked for the commit (null: all, until you untick one)
-    this.folder = null;       // the Working copy folder that filters Changes
-    this.preview = null;      // what the preview shows: { file } | { commit } | { all }
+    this.folder = null;       // the Working copy folder that filters Changes (its subfolders too)
+    this.collapsed = new Set(); // Working copy folders folded shut
+    this.filter = '';         // the Changes filter box
+    this.sort = 'status';     // Changes order: 'status' or 'path'
+    this.preview = null;      // what Diff shows: { file } | { commit } | { all }
     this.busy = '';           // what runs now ("Pushing…")
     this.error = '';
     this.log = [];
+    this.readAt = 0;          // when git was last read (the status bar)
     this.el = el('div', 'git-section');
     // Clicks and drags in here are not clicks on the repository or its panels.
     for (const ev of ['click', 'pointerdown', 'dblclick']) this.el.addEventListener(ev, e => e.stopPropagation());
-    this.bar = el('div', 'git-bar');
+    this.toolbar = el('div', 'git-toolbar');
     this.msgBox = el('div', 'git-message');
-    const grid = el('div', 'git-grid');
-    const panel = (cls, title) => {
+    const panel = (parent, cls, title) => {
       const p = el('div', `git-panel ${cls}`);
       const head = el('div', 'git-panel-head');
-      head.append(el('span', 'git-title', title));
+      const titleEl = el('span', 'git-title', title);
+      head.append(titleEl);
       const tools = el('div', 'git-panel-tools');
       head.append(tools);
       const body = el('div', 'git-panel-body');
       p.append(head, body);
-      grid.append(p);
-      return { el: p, head, tools, body };
+      parent.append(p);
+      return { el: p, head, title: titleEl, tools, body };
     };
-    this.wc = panel('git-wc', 'Working copy');
-    this.changes = panel('git-changes', 'Changes');
-    this.commits = panel('git-commits', 'Recent commits');
-    this.output = panel('git-output', 'Output');
-    // Changes: the file list, the preview and the commit box, one under the other.
+    const main = el('div', 'git-main');
+    const lower = el('div', 'git-lower');
+    this.wc = panel(main, 'git-wc', 'Working copy');
+    this.changes = panel(main, 'git-changes', 'Changes');
+    this.diff = panel(main, 'git-diff', 'Diff');
+    this.output = panel(lower, 'git-output', 'Output');
+    this.commits = panel(lower, 'git-commits', 'Recent commits');
+    this.statusBar = el('div', 'git-statusbar');
+    // Changes: the file list, then the commit box.
     this.fileList = el('div', 'git-files');
-    this.previewBox = el('div', 'git-preview');
     this.commitArea = el('div', 'git-commit');
-    this.changes.body.append(this.fileList, this.previewBox, this.commitArea);
-    this.el.append(this.bar, this.msgBox, grid);
+    this.changes.body.append(this.fileList, this.commitArea);
+    // The Changes head: tick all, the title and count, the filter, the sort.
+    this.tickAll = document.createElement('input');
+    this.tickAll.type = 'checkbox';
+    this.tickAll.title = 'Tick or untick all the files listed';
+    this.tickAll.onchange = () => {
+      const files = this.shownFiles();
+      if (!this.ticked) this.ticked = new Set(this.status.files.filter(f => this.isTicked(f)).map(f => f.path));
+      for (const f of files) if (this.tickAll.checked) this.ticked.add(f.path); else this.ticked.delete(f.path);
+      this.render();
+    };
+    this.changes.head.prepend(this.tickAll);
+    this.changeCount = el('span', 'git-count');
+    this.changes.title.after(this.changeCount);
+    const filterBox = el('label', 'git-filter');
+    this.filterInput = document.createElement('input');
+    this.filterInput.type = 'search';
+    this.filterInput.placeholder = 'Filter files…';
+    this.filterInput.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { this.filterInput.value = ''; this.filter = ''; this.render(); } });
+    this.filterInput.addEventListener('input', () => { this.filter = this.filterInput.value.trim().toLowerCase(); this.render(); });
+    filterBox.append(this.filterInput);
+    this.sortBtn = el('button', 'git-sort');
+    this.sortBtn.type = 'button';
+    this.sortBtn.onclick = () => { this.sort = this.sort === 'status' ? 'path' : 'status'; this.render(); };
+    this.changes.tools.append(filterBox, this.sortBtn);
+    this.el.append(this.toolbar, this.msgBox, main, lower, this.statusBar);
     this.message = document.createElement('textarea');
     this.message.className = 'git-commit-text';
     this.message.placeholder = 'Commit message (⌘/Ctrl+Enter commits)';
@@ -76,7 +127,7 @@ class GitSection {
       e.stopPropagation();
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); this.commit(); }
     });
-    this.message.addEventListener('input', () => this.renderCommitButton());
+    this.message.addEventListener('input', () => { this.renderCommitButton(); this.renderToolbar(); });
     const clear = this.button('Clear', 'small', () => { GIT_OUTPUT.set(this.outputKey(), []); this.renderOutput(); }, 'Empty the Output panel');
     this.output.tools.append(clear);
   }
@@ -84,8 +135,14 @@ class GitSection {
   open() {
     this.refresh();
     clearInterval(this.timer);
-    // Reads again every 10 seconds while it shows, so agents' edits appear.
-    this.timer = setInterval(() => { if (!document.hidden && !this.busy && this.el.isConnected) this.refresh(true); }, 10000);
+    // Reads again every 10 seconds while it shows, so agents' edits appear;
+    // the status bar's "read … ago" counts up in between.
+    let tick = 0;
+    this.timer = setInterval(() => {
+      if (document.hidden || !this.el.isConnected) return;
+      if (++tick % 2 === 0 && !this.busy) this.refresh(true);
+      else this.renderStatusBar();
+    }, 5000);
   }
 
   close() { clearInterval(this.timer); this.timer = null; }
@@ -95,10 +152,11 @@ class GitSection {
   async refresh(quiet = false) {
     const [st, log] = await Promise.all([window.deck.git.status(this.cwd), window.deck.git.log(this.cwd)]);
     if (st?.error) { if (!quiet) { this.error = st.error; this.render(); } return; }
-    // A quiet read that found nothing new draws nothing, so the preview, the
-    // menu and your typing in the message box stay as they are.
+    this.readAt = Date.now();
+    // A quiet read that found nothing new draws only the status bar, so the
+    // diff, the menu and your typing in the message box stay as they are.
     const sig = JSON.stringify([st, log]);
-    if (quiet && sig === this.sig && !this.dirty) return;
+    if (quiet && sig === this.sig && !this.dirty) { this.renderStatusBar(); return; }
     this.sig = sig;
     this.dirty = false;
     this.setStatus(st);
@@ -111,13 +169,20 @@ class GitSection {
     const paths = new Set(st.files.map(f => f.path));
     if (this.ticked) for (const p of [...this.ticked]) if (!paths.has(p)) this.ticked.delete(p);
     if (this.preview?.file && !paths.has(this.preview.file)) this.preview = null;
-    if (this.folder && !st.files.some(f => dirOf(f.path) === this.folder)) this.folder = null;
+    if (this.folder && !st.files.some(f => inFolder(f.path, this.folder))) this.folder = null;
     this.onStatus?.(st);
   }
 
   isTicked(f) { return this.ticked ? this.ticked.has(f.path) : f.kind !== 'conflict'; }
   tickedPaths() { return (this.status?.files || []).filter(f => this.isTicked(f)).map(f => f.path); }
-  shownFiles() { return (this.status?.files || []).filter(f => !this.folder || dirOf(f.path) === this.folder); }
+  // The files Changes lists: in the picked folder, matching the filter, in
+  // the chosen order (by status: conflicts, changed, new, deleted, renamed;
+  // then by path).
+  shownFiles() {
+    const order = { conflict: 0, mod: 1, new: 2, del: 3, ren: 4 };
+    const files = (this.status?.files || []).filter(f => (this.folder === null || inFolder(f.path, this.folder)) && (!this.filter || f.path.toLowerCase().includes(this.filter)));
+    return files.sort((a, b) => (this.sort === 'status' ? (order[a.kind] ?? 9) - (order[b.kind] ?? 9) : 0) || a.path.localeCompare(b.path));
+  }
 
   // Runs one command (label: its name in Output, busy: what shows while it
   // runs); the result is the new status (with .log), or { error, log }.
@@ -142,7 +207,7 @@ class GitSection {
   // ---------- drawing ----------
 
   render() {
-    this.renderBar();
+    this.renderToolbar();
     this.msgBox.replaceChildren();
     if (this.error) {
       const m = el('div', 'git-error');
@@ -154,6 +219,7 @@ class GitSection {
       m.append(x);
       this.msgBox.append(m);
     }
+    this.renderStatusBar();
     if (!this.status) { this.fileList.replaceChildren(el('div', 'git-note', 'Reading git…')); return; }
     this.renderWorkingCopy();
     this.renderChanges();
@@ -172,21 +238,52 @@ class GitSection {
     return b;
   }
 
-  renderBar() {
+  // A toolbar button: its icon over its label, with a count badge.
+  tool(icon, label, onclick, { title = '', badge = 0, disabled = false, hot = false } = {}) {
+    const b = el('button', 'git-tool' + (hot ? ' hot' : ''));
+    b.type = 'button';
+    b.innerHTML = GIT_TOOL_ICON[icon];
+    b.append(el('span', 'git-tool-label', label));
+    if (badge) b.append(el('span', 'git-tool-badge', String(badge)));
+    b.title = title;
+    b.disabled = !!this.busy || disabled;
+    b.onclick = e => { e.stopPropagation(); onclick(b); };
+    return b;
+  }
+
+  renderToolbar() {
     const st = this.status;
-    this.bar.replaceChildren();
-    const branch = this.button(`${GIT_ICON}<span>${gitEsc(st?.branch || '…')}</span><span class="git-caret">▾</span>`, 'git-branch', b => this.branchMenu(b), 'Switch branch, or make a new one');
-    this.bar.append(branch);
-    const right = el('div', 'git-bar-right');
+    const ticked = this.tickedPaths().length;
+    const sep = () => el('span', 'git-tool-sep');
+    this.toolbar.replaceChildren(
+      this.tool('pull', 'Pull', () => this.run('Pull', 'Pulling…', () => window.deck.git.pull(this.cwd)), {
+        badge: st?.behind || 0, hot: !!st?.behind,
+        title: st?.behind ? `Get the ${st.behind} new commit${st.behind === 1 ? '' : 's'} from ${st.upstream}` : 'Get new commits from the server',
+      }),
+      this.tool('commit', 'Commit', () => (this.message.value.trim() ? this.commit() : this.message.focus()), {
+        disabled: !st?.files?.length || !ticked,
+        title: ticked ? `Commit the ${ticked} ticked file${ticked === 1 ? '' : 's'} (write the message under the list)` : 'Nothing ticked to commit',
+      }),
+      this.tool('review', 'Review', () => { this.preview = this.preview?.all ? null : { all: true }; this.render(); }, {
+        disabled: !st?.files?.length, hot: !!this.preview?.all, title: 'Every uncommitted diff, one under the other, in Diff',
+      }),
+      sep(),
+      this.tool('switch', 'Switch', b => this.branchMenu(b), { title: 'Switch to another branch' }),
+      this.tool('branch', 'Branch', b => this.branchMenu(b, true), { title: 'Make a new branch from here' }),
+      this.tool('revert', 'Revert', () => this.revertTicked(), {
+        disabled: !ticked, title: ticked ? `Throw away the changes of the ${ticked} ticked file${ticked === 1 ? '' : 's'}` : 'Nothing ticked to revert',
+      }),
+      sep(),
+      this.tool('fetch', 'Fetch', () => this.run('Fetch', 'Fetching…', () => window.deck.git.fetch(this.cwd)), { title: 'Read the server\'s new commits and branches (changes none of your files)' }),
+      this.tool('push', 'Push', () => this.push(), {
+        badge: st?.ahead || 0, hot: !!st?.ahead || !!(st && !st.upstream && st.head),
+        title: st?.upstream ? (st.ahead ? `Send your ${st.ahead} commit${st.ahead === 1 ? '' : 's'} to ${st.upstream}` : 'Nothing to push') : 'Send this branch to the server (origin)',
+      }),
+    );
+    const right = el('div', 'git-toolbar-right');
     if (this.busy) right.append(el('span', 'git-busy', this.busy));
-    right.append(
-      this.button('Fetch', '', () => this.run('Fetch', 'Fetching…', () => window.deck.git.fetch(this.cwd)), 'Read the server\'s new commits and branches (changes none of your files)'),
-      this.button(`Pull${st?.behind ? ` <b>↓${st.behind}</b>` : ''}`, st?.behind ? 'hot' : '', () => this.run('Pull', 'Pulling…', () => window.deck.git.pull(this.cwd)),
-        st?.behind ? `Get the ${st.behind} new commit${st.behind === 1 ? '' : 's'} from ${st.upstream}` : 'Get new commits from the server'),
-      this.button(`Push${st?.ahead ? ` <b>↑${st.ahead}</b>` : ''}`, st?.ahead || (st && !st.upstream) ? 'hot' : '', () => this.push(),
-        st?.upstream ? (st.ahead ? `Send your ${st.ahead} commit${st.ahead === 1 ? '' : 's'} to ${st.upstream}` : 'Nothing to push') : 'Send this branch to the server (origin)'),
-      this.button('<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>', 'git-icon', () => { this.dirty = true; this.refresh(); }, 'Read again'));
-    this.bar.append(right);
+    right.append(this.tool('refresh', 'Refresh', () => { this.dirty = true; this.refresh(); }, { title: 'Read git again' }));
+    this.toolbar.append(right);
   }
 
   push() {
@@ -197,50 +294,84 @@ class GitSection {
     this.run('Push', 'Pushing…', () => window.deck.git.push(this.cwd));
   }
 
+  // ---------- the status bar ----------
+
+  renderStatusBar() {
+    const st = this.status;
+    const bar = this.statusBar;
+    bar.replaceChildren();
+    if (!st) { bar.append(el('span', 'git-sb-dim', 'Reading git…')); return; }
+    const repo = el('span', 'git-sb-repo', st.root.split(/[\\/]/).pop());
+    const branch = el('span', 'git-sb-branch');
+    branch.innerHTML = GIT_ICON;
+    branch.append(st.branch || '(none)');
+    const conflicts = st.files.filter(f => f.kind === 'conflict').length;
+    const changes = el('span', 'git-sb-changes', `${st.files.length} change${st.files.length === 1 ? '' : 's'} · ${conflicts} conflict${conflicts === 1 ? '' : 's'}`);
+    if (conflicts) changes.classList.add('bad');
+    bar.append(repo, el('span', 'git-sb-sep'), branch);
+    if (st.head) bar.append(el('span', 'git-sb-head', st.head));
+    bar.append(changes);
+    if (st.ahead || st.behind) bar.append(el('span', 'git-sb-sync', `${st.ahead ? '↑' + st.ahead : ''}${st.ahead && st.behind ? ' ' : ''}${st.behind ? '↓' + st.behind : ''}`));
+    const ago = this.readAt ? Math.max(0, Math.round((Date.now() - this.readAt) / 1000)) : null;
+    bar.append(el('span', 'git-sb-read', ago == null ? '' : ago < 5 ? 'read just now' : ago < 60 ? `read ${ago} seconds ago` : `read ${Math.round(ago / 60)} min ago`));
+  }
+
   // ---------- Working copy ----------
 
+  // The repository, then its folders with changes as a tree: each folder
+  // with how many changed files it holds (its subfolders' too). A click
+  // shows only that folder's files in Changes; the arrow folds it.
   renderWorkingCopy() {
     const st = this.status;
     const body = this.wc.body;
+    const scroll = body.scrollTop;
     body.replaceChildren();
-    const root = el('button', 'git-wc-root');
-    root.type = 'button';
-    root.append(el('span', 'git-wc-name', st.root.split(/[\\/]/).pop()), el('span', 'git-wc-path', ltr(st.root)));
-    root.title = `${st.root}\nShow in Finder`;
-    root.onclick = () => window.deck.revealFile?.(st.root, st.root);
-    body.append(root);
-    const facts = el('div', 'git-facts');
-    const fact = (k, v, cls = '') => { const r = el('div', 'git-fact'); r.append(el('span', 'k', k), el('span', 'v ' + cls, v)); facts.append(r); };
-    fact('Branch', st.branch || '(none)');
-    fact('Server', st.upstream || 'not on the server yet', st.upstream ? '' : 'dim');
-    if (st.upstream) {
-      fact('To push', st.ahead ? `${st.ahead} commit${st.ahead === 1 ? '' : 's'}` : 'nothing', st.ahead ? 'hot' : 'dim');
-      fact('To pull', st.behind ? `${st.behind} commit${st.behind === 1 ? '' : 's'}` : 'nothing', st.behind ? 'hot' : 'dim');
+    const tree = { name: '', path: '', count: 0, kids: new Map() };
+    for (const f of st.files) {
+      tree.count++;
+      let node = tree;
+      for (const part of dirOf(f.path).split('/').filter(Boolean)) {
+        const p = node.path ? `${node.path}/${part}` : part;
+        if (!node.kids.has(part)) node.kids.set(part, { name: part, path: p, count: 0, kids: new Map() });
+        node = node.kids.get(part);
+        node.count++;
+      }
     }
-    const lines = el('span', 'v');
-    if (st.files.length) lines.append(`${st.files.length} file${st.files.length === 1 ? '' : 's'} · `, el('span', 'git-add', `+${st.added || 0}`), ' ', el('span', 'git-del', `-${st.removed || 0}`));
-    else lines.append(el('span', 'dim', 'no changes'));
-    const r = el('div', 'git-fact');
-    r.append(el('span', 'k', 'Changed'), lines);
-    facts.append(r);
-    body.append(facts);
-    if (!st.files.length) return;
-    // The folders with changes: a click shows only their files in Changes.
-    body.append(el('div', 'git-subtitle', 'Folders'));
-    const counts = new Map();
-    for (const f of st.files) counts.set(dirOf(f.path), (counts.get(dirOf(f.path)) || 0) + 1);
-    const tree = el('div', 'git-folders');
-    const item = (label, dir, n, depthCls = '') => {
-      const b = el('button', 'git-folder' + (this.folder === dir ? ' on' : '') + depthCls);
-      b.type = 'button';
-      b.append(el('span', 'git-folder-name', ltr(label)), el('span', 'git-folder-n', String(n)));
-      b.title = dir === null ? 'Show the changes of every folder' : `Show only the changes in ${dir || 'the top folder'}`;
-      b.onclick = () => { this.folder = this.folder === dir ? null : dir; this.render(); };
-      tree.append(b);
+    // A folder whose only content is one folder shows as one line (a/b/c).
+    const squash = node => {
+      for (const [k, kid] of [...node.kids]) {
+        let n = kid;
+        while (n.kids.size === 1 && n.count === [...n.kids.values()][0].count) {
+          const only = [...n.kids.values()][0];
+          n = { ...only, name: `${n.name}/${only.name}` };
+        }
+        node.kids.set(k, n);
+        squash(n);
+      }
     };
-    item('All changes', null, st.files.length);
-    for (const [dir, n] of [...counts].sort((a, b) => a[0].localeCompare(b[0]))) item(dir ? dir + '/' : '(top folder)', dir, n, ' sub');
-    body.append(tree);
+    squash(tree);
+    const row = (node, depth, isRoot = false) => {
+      const b = el('button', 'git-tree-row' + ((isRoot ? this.folder === null : this.folder === node.path) ? ' on' : ''));
+      b.type = 'button';
+      b.style.paddingLeft = `${6 + depth * 14}px`;
+      const open = !this.collapsed.has(node.path);
+      const arrow = el('span', 'git-tree-arrow' + (node.kids.size ? '' : ' none'), node.kids.size ? (open ? '▾' : '▸') : '');
+      if (node.kids.size) arrow.onclick = e => { e.stopPropagation(); if (open) this.collapsed.add(node.path); else this.collapsed.delete(node.path); this.render(); };
+      const icon = el('span', 'git-tree-icon');
+      icon.innerHTML = GIT_TOOL_ICON.folder;
+      const name = el('span', 'git-tree-name', isRoot ? st.root.split(/[\\/]/).pop() : node.name);
+      b.append(arrow, icon, name);
+      if (isRoot) b.append(el('span', 'git-tree-branch', st.branch || ''));
+      if (node.count) b.append(el('span', 'git-tree-n', String(node.count)));
+      b.title = isRoot ? `${st.root}\nShow the changes of every folder` : `Show only the changes in ${node.path}`;
+      b.onclick = () => { this.folder = isRoot ? null : (this.folder === node.path ? null : node.path); this.render(); };
+      body.append(b);
+      if (!open) return;
+      for (const kid of [...node.kids.values()].sort((x, y) => x.name.localeCompare(y.name))) row(kid, depth + 1);
+    };
+    row(tree, 0, true);
+    if (!st.files.length) body.append(el('div', 'git-note', 'No changes.'));
+    body.scrollTop = scroll;
   }
 
   // ---------- Changes ----------
@@ -248,25 +379,13 @@ class GitSection {
   renderChanges() {
     const files = this.shownFiles();
     const all = this.status.files;
-    // The head: tick all, the count, Review all.
-    const tools = this.changes.tools;
-    tools.replaceChildren();
-    const tickAll = document.createElement('input');
-    tickAll.type = 'checkbox';
     const ticked = files.filter(f => this.isTicked(f)).length;
-    tickAll.checked = files.length > 0 && ticked === files.length;
-    tickAll.indeterminate = ticked > 0 && ticked < files.length;
-    tickAll.title = 'Tick or untick all the files listed';
-    tickAll.onchange = () => {
-      if (!this.ticked) this.ticked = new Set(all.filter(f => this.isTicked(f)).map(f => f.path));
-      for (const f of files) if (tickAll.checked) this.ticked.add(f.path); else this.ticked.delete(f.path);
-      this.render();
-    };
-    const count = el('span', 'git-count', this.folder !== null ? `${files.length} of ${all.length} · ${this.folder || '(top folder)'}` : String(all.length));
-    tools.append(count);
-    if (all.length) tools.append(this.button(this.preview?.all ? 'Hide diffs' : 'Review all', 'small', () => { this.preview = this.preview?.all ? null : { all: true }; this.render(); }, 'Every diff, one under the other, in the preview'));
-    this.changes.head.querySelector('input')?.remove();
-    if (files.length) this.changes.head.prepend(tickAll);
+    this.tickAll.checked = files.length > 0 && ticked === files.length;
+    this.tickAll.indeterminate = ticked > 0 && ticked < files.length;
+    this.tickAll.classList.toggle('hidden', !files.length);
+    this.changeCount.textContent = files.length === all.length ? String(all.length) : `${files.length} of ${all.length}`;
+    this.sortBtn.textContent = this.sort === 'status' ? 'Status ▲' : 'Path ▲';
+    this.sortBtn.title = this.sort === 'status' ? 'Listed by status (changed, new, deleted…), then path. Click to list by path' : 'Listed by path. Click to list by status';
     // The list (its scroll position stays when it draws again).
     const scroll = this.fileList.scrollTop;
     this.fileList.replaceChildren();
@@ -274,9 +393,9 @@ class GitSection {
     if (conflicts.length) this.fileList.append(el('div', 'git-warn', `${conflicts.length} file${conflicts.length === 1 ? ' has' : 's have'} a merge conflict. Fix ${conflicts.length === 1 ? 'it' : 'them'} (or ask an agent to), then tick and commit.`));
     for (const f of files.slice(0, 400)) this.fileList.append(this.fileRow(f));
     if (files.length > 400) this.fileList.append(el('div', 'git-note', `${files.length - 400} more files not listed: pick a folder in Working copy.`));
-    if (!all.length) this.fileList.append(el('div', 'git-note', 'Nothing to commit: your files are the same as the last commit.'));
+    if (!all.length) this.fileList.append(el('div', 'git-note center', 'Nothing to commit: your files are the same as the last commit.'));
+    else if (!files.length) this.fileList.append(el('div', 'git-note', 'No changed file matches.'));
     this.fileList.scrollTop = scroll;
-    this.fileList.classList.toggle('empty', !all.length);
     // The commit box.
     this.commitArea.replaceChildren();
     this.commitArea.classList.toggle('hidden', !all.length);
@@ -304,39 +423,47 @@ class GitSection {
     const kind = el('span', `git-kind k-${f.kind}`, letter);
     kind.title = word + (f.from ? `, from ${f.from}` : '');
     const slash = f.path.lastIndexOf('/');
-    const name = el('span', 'git-path');
-    if (slash >= 0) name.append(el('span', 'git-dir', f.path.slice(0, slash + 1)));
-    name.append(el('span', 'git-name', f.path.slice(slash + 1)));
+    const name = el('span', 'git-name', f.path.slice(slash + 1));
+    const dir = el('span', 'git-dir', slash >= 0 ? ltr(f.path.slice(0, slash)) : '');
     const undo = this.button('↶', 'git-undo', () => this.discard(f), f.untracked || f.kind === 'new' ? 'Throw this new file away (it goes to the Trash)' : 'Throw away the changes of this file');
-    row.append(tick, kind, name, undo);
-    row.title = f.path;
+    row.append(tick, kind, name, dir, undo);
+    row.title = f.path + (f.from ? `\n(renamed from ${f.from})` : '');
     row.onclick = () => { this.preview = this.preview?.file === f.path ? null : { file: f.path }; this.render(); };
     return row;
   }
 
-  // The preview under the list: a file's diff, a commit's changes or every
-  // diff. It reads again only when what it shows changed.
+  // Diff (right): a file's diff, a commit's changes or every diff. It reads
+  // again only when what it shows changed.
   renderPreview() {
     const p = this.preview;
     const key = p ? JSON.stringify(p) + (p.commit ? '' : this.sig) : '';
-    if (key === this.previewKey) return;
+    if (key === this.previewKey && this.diff.body.children.length) return;
     this.previewKey = key;
-    const box = this.previewBox;
-    box.classList.toggle('hidden', !p);
-    if (!p) { box.replaceChildren(); return; }
-    const head = el('div', 'git-preview-head');
+    const { title, tools, body } = this.diff;
+    tools.replaceChildren();
+    this.diff.head.querySelector('.git-preview-title')?.remove();
+    if (!p) {
+      title.textContent = 'Diff';
+      body.dataset.what = '';
+      body.replaceChildren(el('div', 'git-note center', this.status?.files.length ? 'Click a file to see its diff, or Review for all of them.' : 'Click a commit to see what it changed.'));
+      return;
+    }
     const close = el('button', 'git-preview-close', '×');
     close.type = 'button';
-    close.title = 'Close the preview';
+    close.title = 'Close the diff';
     close.onclick = () => { this.preview = null; this.render(); };
     const slot = el('div', 'git-preview-body');
     slot.append(el('div', 'git-note', 'Reading…'));
-    const scroll = box.querySelector('.git-preview-body')?.scrollTop || 0;
-    const same = box.dataset.what === (p.file || p.commit || 'all');
-    box.dataset.what = p.file || p.commit || 'all';
+    const scroll = body.querySelector('.git-preview-body')?.scrollTop || 0;
+    const same = body.dataset.what === (p.file || p.commit || 'all');
+    body.dataset.what = p.file || p.commit || 'all';
     const done = node => { slot.replaceChildren(node); if (same) slot.scrollTop = scroll; };
+    title.textContent = p.commit ? 'Commit' : p.all ? 'Every change' : 'Diff';
+    const name = el('span', 'git-preview-title');
     if (p.file) {
-      head.append(el('span', 'git-preview-title', p.file), close);
+      const slash = p.file.lastIndexOf('/');
+      name.append(el('b', null, p.file.slice(slash + 1)), el('span', 'git-dir', slash >= 0 ? ' ' + ltr(p.file.slice(0, slash)) : ''));
+      name.title = p.file;
       window.deck.git.diff(this.cwd, [p.file]).then(text => {
         if (text?.error) return done(el('div', 'git-note', text.error));
         const file = parseUnifiedDiff(text || '')[0];
@@ -344,27 +471,40 @@ class GitSection {
       });
     } else if (p.commit) {
       const c = this.log.find(x => x.hash === p.commit);
-      head.append(el('span', 'git-preview-title', `${p.commit.slice(0, 9)} · ${c?.subject || ''}`), close);
+      name.append(el('span', 'git-hash', p.commit.slice(0, 7)), ` ${c?.subject || ''}`);
+      name.title = `${p.commit}\n${c?.author || ''} · ${c?.when || ''}\n${c?.subject || ''}`;
       window.deck.git.show(this.cwd, p.commit).then(text => {
         if (text?.error) return done(el('div', 'git-note', text.error));
         const parsed = pairMoves(parseUnifiedDiff(text || ''));
         done(parsed.length ? diffList(parsed) : el('div', 'git-note', 'No text changes.'));
       });
     } else {
-      head.append(el('span', 'git-preview-title', 'Every uncommitted change'), close);
+      name.append(`${this.status?.files.length || 0} files`);
       window.deck.git.diff(this.cwd, null).then(text => {
         if (text?.error) return done(el('div', 'git-note', text.error));
         const parsed = pairMoves(parseUnifiedDiff(text || ''));
         done(parsed.length ? diffList(parsed) : el('div', 'git-note', 'No text changes.'));
       });
     }
-    box.replaceChildren(head, slot);
+    tools.append(close);
+    this.diff.title.after(name);
+    body.replaceChildren(slot);
   }
 
   discard(f) {
     const isNew = f.untracked || f.kind === 'new';
     if (!confirm(isNew ? `Throw away the new file ${f.path}?\nIt goes to the Trash.` : `Throw away your changes to ${f.path}?\nThis cannot be undone.`)) return;
     this.run(`Discard ${f.path}`, 'Throwing away…', () => window.deck.git.discard(this.cwd, [f.path]));
+  }
+
+  // Revert in the toolbar: the ticked files' changes, after you confirm.
+  revertTicked() {
+    const files = (this.status?.files || []).filter(f => this.isTicked(f));
+    if (!files.length) return;
+    const added = files.filter(f => f.untracked || f.kind === 'new').length;
+    const list = files.slice(0, 12).map(f => '  ' + f.path).join('\n') + (files.length > 12 ? `\n  and ${files.length - 12} more` : '');
+    if (!confirm(`Throw away the changes of ${files.length} file${files.length === 1 ? '' : 's'}?\n\n${list}\n\n${added ? `${added} new file${added === 1 ? '' : 's'} go${added === 1 ? 'es' : ''} to the Trash; the other changes cannot be undone.` : 'This cannot be undone.'}`)) return;
+    this.run(`Revert ${files.length} file${files.length === 1 ? '' : 's'}`, 'Reverting…', () => window.deck.git.discard(this.cwd, files.map(f => f.path)), r => { if (!r?.error) this.ticked = null; });
   }
 
   renderCommitButton() {
@@ -397,22 +537,23 @@ class GitSection {
 
   // ---------- Recent commits ----------
 
+  // By day ("Today · Thu 3 Dec"), newest first: the hash, the author, the
+  // message and how long ago; ↑ marks the ones not pushed yet.
   renderCommits() {
     const body = this.commits.body;
     const scroll = body.scrollTop;
     body.replaceChildren();
     const local = this.log.filter(c => !c.pushed).length;
-    this.commits.tools.replaceChildren(el('span', 'git-count', local && this.status.upstream ? `${local} not pushed` : ''));
+    this.commits.tools.replaceChildren(el('span', 'git-count', `${local && this.status.upstream ? `${local} not pushed · ` : ''}${this.log.length} commit${this.log.length === 1 ? '' : 's'}`));
+    let day = '';
     for (const c of this.log) {
+      const label = dayLabel(c.at);
+      if (label !== day) { day = label; body.append(el('div', 'git-day', label)); }
       const row = el('button', 'git-commit-item' + (this.preview?.commit === c.hash ? ' open' : '') + (c.pushed ? '' : ' local'));
       row.type = 'button';
-      const top = el('div', 'git-commit-top');
       const mark = el('span', 'git-push-mark', c.pushed ? '' : '↑');
       if (!c.pushed) mark.title = 'Not pushed yet';
-      top.append(mark, el('span', 'git-subject', c.subject));
-      const meta = el('div', 'git-meta');
-      meta.append(el('span', 'git-hash', c.hash.slice(0, 7)), ` · ${c.author} · ${c.when}`);
-      row.append(top, meta);
+      row.append(mark, el('span', 'git-hash', c.hash.slice(0, 7)), el('span', 'git-author', c.author), el('span', 'git-subject', c.subject), el('span', 'git-when', shortAgo(c.when)));
       row.title = `${c.hash}\n${c.author} · ${c.when}\n${c.subject}`;
       row.onclick = () => { this.preview = this.preview?.commit === c.hash ? null : { commit: c.hash }; this.render(); };
       body.append(row);
@@ -433,8 +574,8 @@ class GitSection {
     for (const e of entries) {
       const item = el('div', 'git-out' + (e.ok ? '' : ' failed'));
       const head = el('div', 'git-out-head');
-      head.append(el('span', 'git-out-time', e.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })),
-        el('span', 'git-out-mark', e.ok ? '✓' : '✗'), el('span', 'git-out-label', e.label));
+      head.append(el('span', 'git-out-mark', e.ok ? '✓' : '✗'), el('span', 'git-out-label', e.label),
+        el('span', 'git-out-time', e.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })));
       item.append(head);
       for (const s of e.steps) {
         item.append(el('div', 'git-out-cmd' + (s.ok ? '' : ' failed'), s.cmd.startsWith('git ') ? '$ ' + s.cmd : s.cmd));
@@ -450,12 +591,13 @@ class GitSection {
 
   // The branches: a filter box, then local branches (the current one first)
   // and the server's other branches. Enter on a name no branch has makes it.
-  async branchMenu(anchor) {
+  // make: opened by Branch, to make a new branch (the box asks for its name).
+  async branchMenu(anchor, make = false) {
     document.querySelector('.git-menu')?.remove();
     const menu = el('div', 'git-menu');
     const search = document.createElement('input');
     search.type = 'search';
-    search.placeholder = 'Find or make a branch…';
+    search.placeholder = make ? 'New branch name (Enter makes it)…' : 'Find or make a branch…';
     const list = el('div', 'git-menu-list');
     menu.append(search, list);
     document.body.append(menu);
@@ -500,7 +642,7 @@ class GitSection {
     search.onkeydown = e => {
       e.stopPropagation();
       if (e.key === 'Escape') close();
-      if (e.key === 'Enter') list.querySelector('.git-menu-item:not(.current)')?.click();
+      if (e.key === 'Enter') list.querySelector(make ? '.git-menu-item.make' : '.git-menu-item:not(.current)')?.click();
     };
     draw();
   }
@@ -528,4 +670,23 @@ function diffList(files) {
 // at both ends keep its slashes where they belong.
 function ltr(text) { return '\u200E' + text + '\u200E'; }
 function dirOf(p) { const i = p.lastIndexOf('/'); return i < 0 ? '' : p.slice(0, i); }
+// A file in a folder (or in one of its subfolders); '' is the top folder.
+function inFolder(p, folder) { return folder === '' ? !p.includes('/') : p.startsWith(folder + '/'); }
+// "Today · Thu 3 Dec", "Yesterday · Wed 2 Dec", "Mon 30 Nov" (with the year when it is not this one).
+function dayLabel(ms) {
+  if (!ms) return 'Earlier';
+  const d = new Date(ms);
+  const now = new Date();
+  const date = d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (d.toDateString() === now.toDateString()) return `Today · ${date}`;
+  if (d.toDateString() === yesterday.toDateString()) return `Yesterday · ${date}`;
+  return date;
+}
+// git's "3 hours ago" as "3h" (and "2 days ago" as "2d").
+function shortAgo(when) {
+  const m = /^(\d+) (second|minute|hour|day|week|month|year)s? ago$/.exec(when || '');
+  return m ? m[1] + { second: 's', minute: 'm', hour: 'h', day: 'd', week: 'w', month: 'mo', year: 'y' }[m[2]] : (when || '').replace(/ ago$/, '');
+}
 function gitEsc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }

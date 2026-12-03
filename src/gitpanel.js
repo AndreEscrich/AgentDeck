@@ -63,19 +63,20 @@ function safePath(root, rel) {
   return path.relative(root, p).split(path.sep).join('/');
 }
 
-// What changed: { root, branch, upstream, ahead, behind, files }. A file is
+// What changed: { root, branch, head (the last commit, short), upstream, ahead, behind, files }. A file is
 // { path, from (a rename's old path), kind: 'mod' | 'new' | 'del' | 'ren' |
 // 'conflict', staged, unstaged, untracked }.
 async function status(cwd) {
   const root = await rootOf(cwd);
   const out = await git(root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all']);
   const parts = out.split('\0');
-  const res = { root, branch: '', upstream: '', ahead: 0, behind: 0, files: [] };
+  const res = { root, branch: '', head: '', upstream: '', ahead: 0, behind: 0, files: [] };
   const kindOf = xy => (xy.includes('D') ? 'del' : xy.includes('A') ? 'new' : xy.includes('R') || xy.includes('C') ? 'ren' : 'mod');
   for (let i = 0; i < parts.length; i++) {
     const line = parts[i];
     if (!line) continue;
-    if (line.startsWith('# branch.head ')) res.branch = line.slice(14);
+    if (line.startsWith('# branch.oid ')) res.head = /^[0-9a-f]{7,}$/.test(line.slice(13)) ? line.slice(13, 20) : '';
+    else if (line.startsWith('# branch.head ')) res.branch = line.slice(14);
     else if (line.startsWith('# branch.upstream ')) res.upstream = line.slice(18);
     else if (line.startsWith('# branch.ab ')) {
       const m = /\+(\d+) -(\d+)/.exec(line);
@@ -211,16 +212,16 @@ async function switchTo(cwd, name, create = false) {
 
 // The last commits: [{ hash, author, when, subject, pushed }]; pushed is
 // false for the commits the upstream does not have yet.
-async function log(cwd, count = 30) {
+async function log(cwd, count = 50) {
   const root = await rootOf(cwd);
   const hasHead = await git(root, ['rev-parse', '--verify', '-q', 'HEAD'], { ok: [0, 1] }).then(s => !!s.trim());
   if (!hasHead) return [];
-  const out = await git(root, ['log', `-${count}`, '--format=%H%x09%an%x09%ar%x09%s']);
+  const out = await git(root, ['log', `-${count}`, '--format=%H%x09%an%x09%ar%x09%at%x09%s']);
   const unpushed = new Set((await git(root, ['rev-list', '@{u}..HEAD'], { ok: [0, 128] }).catch(() => '')).split('\n').filter(Boolean));
   const upstream = await git(root, ['rev-parse', '--abbrev-ref', '@{u}'], { ok: [0, 128] }).catch(() => '');
   return out.split('\n').filter(Boolean).map(line => {
-    const [hash, author, when, ...rest] = line.split('\t');
-    return { hash, author, when, subject: rest.join('\t'), pushed: upstream.trim() ? !unpushed.has(hash) : false };
+    const [hash, author, when, at, ...rest] = line.split('\t');
+    return { hash, author, when, at: Number(at) * 1000, subject: rest.join('\t'), pushed: upstream.trim() ? !unpushed.has(hash) : false };
   });
 }
 
