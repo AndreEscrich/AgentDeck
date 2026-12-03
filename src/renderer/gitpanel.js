@@ -2,10 +2,10 @@
 // the repository's header opens it under the header, above the agents
 // (which move down). It is laid out like TactileSVN:
 //
-// - The toolbar: Pull (with how many commits are new on the server), Commit,
-//   Switch and Branch (the branches: switch to one, or
-//   make a new one), Revert (throw away the ticked files' changes), Push
-//   (with how many of yours are not there yet) and Refresh. The server is
+// - The toolbar: Pull (with how many commits are new on the server), Push
+//   (commits the ticked files and sends them, or sends the commits not
+//   pushed yet), Switch and Branch (the branches: switch to one, or make a
+//   new one), Revert (throw away the ticked files' changes) and Refresh. The server is
 //   asked for new commits (git fetch) when the section opens, every 3
 //   minutes while it is open, and on Refresh, so Pull's count is current
 //   without a Fetch button.
@@ -35,7 +35,6 @@ const GIT_TOOL_ICON = (() => {
   const svg = d => `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   return {
     pull: svg('<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v3h16v-3"/>'),
-    commit: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
     switch: svg('<path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/>'),
     branch: svg('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="16" cy="9" r="2"/><path d="M6 7v10M16 11c0 3-4 3-8.5 6"/><path d="M19 17v6M16 20h6"/>'),
     revert: svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>'),
@@ -290,20 +289,25 @@ class GitSection {
         badge: st?.behind || 0, hot: !!st?.behind,
         title: st?.behind ? `Get the ${st.behind} new commit${st.behind === 1 ? '' : 's'} from ${st.upstream}` : 'Get new commits from the server',
       }),
-      this.tool('commit', 'Commit', () => (this.message.value.trim() ? this.commit() : this.message.focus()), {
-        disabled: !st?.files?.length || !ticked,
-        title: ticked ? `Commit the ${ticked} ticked file${ticked === 1 ? '' : 's'} and push (write the message under the list)` : 'Nothing ticked to commit',
+      // Push commits the ticked files (with the message under the list) and
+      // sends them; with nothing ticked it sends the commits not pushed yet.
+      this.tool('push', 'Push', () => {
+        if (ticked) return this.message.value.trim() ? this.commit() : this.message.focus();
+        this.push();
+      }, {
+        badge: ticked || st?.ahead || 0,
+        hot: !!ticked || !!st?.ahead || !!(st && !st.upstream && st.head),
+        disabled: !ticked && !!st?.upstream && !st?.ahead,
+        title: ticked
+          ? (this.message.value.trim() ? `Commit the ${ticked} ticked file${ticked === 1 ? '' : 's'} and push` : `Write the message under the list, then Push commits the ${ticked} ticked file${ticked === 1 ? '' : 's'} and sends them`)
+          : st?.upstream ? (st.ahead ? `Send your ${st.ahead} commit${st.ahead === 1 ? '' : 's'} to ${st.upstream}` : 'Nothing to push: tick files to commit and push them')
+          : 'Send this branch to the server (origin)',
       }),
       sep(),
       this.tool('switch', 'Switch', b => this.branchMenu(b), { title: 'Switch to another branch' }),
       this.tool('branch', 'Branch', b => this.branchMenu(b, true), { title: 'Make a new branch from here' }),
       this.tool('revert', 'Revert', () => this.revertTicked(), {
         disabled: !ticked, title: ticked ? `Throw away the changes of the ${ticked} ticked file${ticked === 1 ? '' : 's'}` : 'Nothing ticked to revert',
-      }),
-      sep(),
-      this.tool('push', 'Push', () => this.push(), {
-        badge: st?.ahead || 0, hot: !!st?.ahead || !!(st && !st.upstream && st.head),
-        title: st?.upstream ? (st.ahead ? `Send your ${st.ahead} commit${st.ahead === 1 ? '' : 's'} to ${st.upstream}` : 'Nothing to push') : 'Send this branch to the server (origin)',
       }),
     );
     const right = el('div', 'git-toolbar-right');
