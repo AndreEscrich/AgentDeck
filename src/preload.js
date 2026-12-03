@@ -32,6 +32,21 @@ contextBridge.exposeInMainWorld('deck', {
   repoOf: cwd => ipcRenderer.invoke('repo:of', cwd),
   // The branch its repository is on: { vcs: 'git' | 'svn', name } or null.
   repoBranch: cwd => ipcRenderer.invoke('repo:branch', cwd),
+  // The Hub's Git section (src/gitpanel.js): each resolves with the result or { error }.
+  git: {
+    status: cwd => ipcRenderer.invoke('git:status', cwd),
+    diff: (cwd, files) => ipcRenderer.invoke('git:diff', cwd, files),
+    commit: (cwd, files, message) => ipcRenderer.invoke('git:commit', cwd, files, message),
+    pull: cwd => ipcRenderer.invoke('git:pull', cwd),
+    push: cwd => ipcRenderer.invoke('git:push', cwd),
+    fetch: cwd => ipcRenderer.invoke('git:fetch', cwd),
+    branches: cwd => ipcRenderer.invoke('git:branches', cwd),
+    switchTo: (cwd, name, create) => ipcRenderer.invoke('git:switch', cwd, name, create),
+    log: cwd => ipcRenderer.invoke('git:log', cwd),
+    show: (cwd, hash) => ipcRenderer.invoke('git:show', cwd, hash),
+    discard: (cwd, files) => ipcRenderer.invoke('git:discard', cwd, files),
+    message: (cwd, files) => ipcRenderer.invoke('git:message', cwd, files),
+  },
   existingFiles: paths => ipcRenderer.invoke('fs:existing', paths),
   csNamespaces: paths => ipcRenderer.invoke('cs:namespaces', paths),
   csModel: (cwd, files) => ipcRenderer.invoke('cs:model', cwd, files),

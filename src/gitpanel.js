@@ -1,0 +1,211 @@
+// The git commands of the Hub's Git section (the Git button in a
+// repository's header, see gitpanel.js in the renderer): what changed in the
+// working copy, the diff of a file, commit, pull, push, fetch, the branches
+// and the last commits.
+//
+// Every command runs in the repository's top folder. GIT_TERMINAL_PROMPT=0
+// makes git fail at once when it needs a password, so a push never waits for
+// input nobody can type; your credential helper or SSH key still works.
+
+const { execFile } = require('child_process');
+const path = require('path');
+const fs = require('fs');
+
+function git(cwd, args, { timeout = 60000, ok = [0] } = {}) {
+  return new Promise((resolve, reject) => {
+    execFile('git', args, {
+      cwd, timeout, windowsHide: true, maxBuffer: 64 * 1024 * 1024,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' },
+    }, (err, stdout, stderr) => {
+      const code = err ? (typeof err.code === 'number' ? err.code : -1) : 0;
+      if (ok.includes(code)) resolve(stdout);
+      else {
+        // git's "hint:" lines only repeat advice; the error is in the rest.
+        const lines = String(stderr || err?.message || 'git failed').trim().split('\n').filter(l => !/^hint:/.test(l));
+        reject(new Error(lines.slice(-6).join('\n') || 'git failed'));
+      }
+    });
+  });
+}
+
+async function rootOf(cwd) {
+  if (!cwd || !fs.existsSync(cwd)) throw new Error('The folder does not exist.');
+  return (await git(cwd, ['rev-parse', '--show-toplevel'])).trim();
+}
+
+// A path from git's output, kept inside the repository.
+function safePath(root, rel) {
+  const p = path.resolve(root, String(rel || ''));
+  if (p !== root && !p.startsWith(root + path.sep)) throw new Error('That file is outside the repository.');
+  return path.relative(root, p).split(path.sep).join('/');
+}
+
+// What changed: { root, branch, upstream, ahead, behind, files }. A file is
+// { path, from (a rename's old path), kind: 'mod' | 'new' | 'del' | 'ren' |
+// 'conflict', staged, unstaged, untracked }.
+async function status(cwd) {
+  const root = await rootOf(cwd);
+  const out = await git(root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all']);
+  const parts = out.split('\0');
+  const res = { root, branch: '', upstream: '', ahead: 0, behind: 0, files: [] };
+  const kindOf = xy => (xy.includes('D') ? 'del' : xy.includes('A') ? 'new' : xy.includes('R') || xy.includes('C') ? 'ren' : 'mod');
+  for (let i = 0; i < parts.length; i++) {
+    const line = parts[i];
+    if (!line) continue;
+    if (line.startsWith('# branch.head ')) res.branch = line.slice(14);
+    else if (line.startsWith('# branch.upstream ')) res.upstream = line.slice(18);
+    else if (line.startsWith('# branch.ab ')) {
+      const m = /\+(\d+) -(\d+)/.exec(line);
+      if (m) { res.ahead = +m[1]; res.behind = +m[2]; }
+    } else if (line[0] === '1') {
+      const f = line.split(' ');
+      const xy = f[1];
+      res.files.push({ path: f.slice(8).join(' '), kind: kindOf(xy), staged: xy[0] !== '.', unstaged: xy[1] !== '.' });
+    } else if (line[0] === '2') {
+      const f = line.split(' ');
+      const xy = f[1];
+      res.files.push({ path: f.slice(9).join(' '), from: parts[++i], kind: 'ren', staged: xy[0] !== '.', unstaged: xy[1] !== '.' });
+    } else if (line[0] === 'u') {
+      res.files.push({ path: line.split(' ').slice(10).join(' '), kind: 'conflict', staged: false, unstaged: true });
+    } else if (line[0] === '?') {
+      res.files.push({ path: line.slice(2), kind: 'new', untracked: true, staged: false, unstaged: true });
+    }
+  }
+  return res;
+}
+
+// The diff of the working copy against the last commit, as unified diff
+// text: of the files given (or all of them). New files that git does not
+// track yet are shown whole.
+async function diff(cwd, files = null) {
+  const root = await rootOf(cwd);
+  const st = await status(root);
+  const want = files ? new Set(files.map(f => safePath(root, f))) : null;
+  const pick = st.files.filter(f => !want || want.has(f.path));
+  const tracked = pick.filter(f => !f.untracked).flatMap(f => (f.from ? [f.from, f.path] : [f.path]));
+  let text = '';
+  if (tracked.length) {
+    const hasHead = await git(root, ['rev-parse', '--verify', '-q', 'HEAD'], { ok: [0, 1] }).then(s => !!s.trim());
+    text += await git(root, ['diff', hasHead ? 'HEAD' : '--cached', '-M', '--no-color', '--', ...tracked]);
+  }
+  for (const f of pick.filter(x => x.untracked).slice(0, 300)) {
+    text += await git(root, ['diff', '--no-index', '--no-color', '--', '/dev/null', f.path], { ok: [0, 1] });
+  }
+  return text;
+}
+
+// Commits only these files (also when other files are staged), with this
+// message. New and deleted files are staged first.
+async function commit(cwd, files, message) {
+  const root = await rootOf(cwd);
+  const want = (files || []).map(f => safePath(root, f));
+  if (!want.length) throw new Error('Tick at least one file.');
+  // A renamed file: its old path goes in too, so the commit has the move.
+  const st = await status(root);
+  const list = [...new Set([...want, ...st.files.filter(f => f.from && want.includes(f.path)).map(f => f.from)])];
+  if (!String(message || '').trim()) throw new Error('Write a commit message.');
+  // Only files with changes not staged yet need git add (a deletion that is
+  // already staged has no file left for git add to find).
+  const toAdd = st.files.filter(f => f.unstaged && list.includes(f.path)).map(f => f.path);
+  if (toAdd.length) await git(root, ['add', '-A', '--', ...toAdd]);
+  await git(root, ['commit', '-m', String(message).trim(), '--only', '--', ...list]);
+  return status(root);
+}
+
+async function pull(cwd) {
+  const root = await rootOf(cwd);
+  // Your pull.rebase setting decides merge or rebase; without one, pull
+  // merges (git itself would stop and ask when both sides have new commits).
+  const set = (await git(root, ['config', '--get', 'pull.rebase'], { ok: [0, 1] })).trim();
+  await git(root, ['pull', '--no-edit', ...(set ? [] : ['--no-rebase'])], { timeout: 180000 });
+  return status(root);
+}
+
+// Push; a branch without an upstream gets one on origin.
+async function push(cwd) {
+  const root = await rootOf(cwd);
+  const st = await status(root);
+  if (st.upstream) await git(root, ['push'], { timeout: 180000 });
+  else await git(root, ['push', '-u', 'origin', 'HEAD'], { timeout: 180000 });
+  return status(root);
+}
+
+async function fetch(cwd) {
+  const root = await rootOf(cwd);
+  await git(root, ['fetch', '--prune'], { timeout: 180000 });
+  return status(root);
+}
+
+// Local branches, then remote ones without a local branch of the same name,
+// each newest first: [{ name, remote, current, when }].
+async function branches(cwd) {
+  const root = await rootOf(cwd);
+  const out = await git(root, ['for-each-ref', '--sort=-committerdate', '--format=%(refname)%09%(committerdate:relative)%09%(HEAD)', 'refs/heads', 'refs/remotes']);
+  const local = [], remote = [];
+  for (const line of out.split('\n').filter(Boolean)) {
+    const [ref, when, head] = line.split('\t');
+    if (ref.startsWith('refs/heads/')) local.push({ name: ref.slice(11), remote: false, current: head === '*', when });
+    else if (!ref.endsWith('/HEAD')) remote.push({ name: ref.slice(13), remote: true, current: false, when });
+  }
+  const names = new Set(local.map(b => b.name));
+  return [...local, ...remote.filter(b => !names.has(b.name.replace(/^[^/]+\//, '')))];
+}
+
+// Switches to a branch: a remote one gets a local branch that tracks it;
+// create makes a new branch from here.
+async function switchTo(cwd, name, create = false) {
+  const root = await rootOf(cwd);
+  name = String(name || '').trim();
+  if (!name || name.startsWith('-')) throw new Error('Give a branch name.');
+  if (create) await git(root, ['switch', '-c', name]);
+  else if (/^[^/]+\//.test(name) && (await branches(root)).some(b => b.remote && b.name === name)) {
+    await git(root, ['switch', '--track', name]);
+  } else await git(root, ['switch', name]);
+  return status(root);
+}
+
+// The last commits: [{ hash, author, when, subject, pushed }]; pushed is
+// false for the commits the upstream does not have yet.
+async function log(cwd, count = 30) {
+  const root = await rootOf(cwd);
+  const hasHead = await git(root, ['rev-parse', '--verify', '-q', 'HEAD'], { ok: [0, 1] }).then(s => !!s.trim());
+  if (!hasHead) return [];
+  const out = await git(root, ['log', `-${count}`, '--format=%H%x09%an%x09%ar%x09%s']);
+  const unpushed = new Set((await git(root, ['rev-list', '@{u}..HEAD'], { ok: [0, 128] }).catch(() => '')).split('\n').filter(Boolean));
+  const upstream = await git(root, ['rev-parse', '--abbrev-ref', '@{u}'], { ok: [0, 128] }).catch(() => '');
+  return out.split('\n').filter(Boolean).map(line => {
+    const [hash, author, when, ...rest] = line.split('\t');
+    return { hash, author, when, subject: rest.join('\t'), pushed: upstream.trim() ? !unpushed.has(hash) : false };
+  });
+}
+
+// One commit's changes, as unified diff text.
+async function show(cwd, hash) {
+  const root = await rootOf(cwd);
+  if (!/^[0-9a-f]{7,40}$/i.test(String(hash))) throw new Error('Not a commit.');
+  return git(root, ['show', '--format=', '-M', '--no-color', hash]);
+}
+
+// Throws away the changes of these files: tracked files go back to the last
+// commit, new files go to the Trash (so you can still get them back).
+async function discard(cwd, files) {
+  const root = await rootOf(cwd);
+  const st = await status(root);
+  const want = new Set((files || []).map(f => safePath(root, f)));
+  const pick = st.files.filter(f => want.has(f.path));
+  const { shell } = require('electron');
+  for (const f of pick.filter(x => x.untracked)) await shell.trashItem(path.join(root, f.path));
+  const tracked = pick.filter(f => !f.untracked);
+  // Added files (and a rename's new path) leave the index and go to the
+  // Trash; a rename's old path comes back from the last commit.
+  const added = tracked.filter(f => f.kind === 'new' || f.from);
+  if (added.length) {
+    await git(root, ['rm', '--cached', '-q', '--', ...added.map(f => f.path)]);
+    for (const f of added) if (fs.existsSync(path.join(root, f.path))) await shell.trashItem(path.join(root, f.path));
+  }
+  const rest = tracked.filter(f => f.kind !== 'new').map(f => f.from || f.path);
+  if (rest.length) await git(root, ['restore', '--source=HEAD', '--staged', '--worktree', '--', ...rest]);
+  return status(root);
+}
+
+module.exports = { status, diff, commit, pull, push, fetch, branches, switchTo, log, show, discard };

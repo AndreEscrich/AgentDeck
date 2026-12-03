@@ -1223,6 +1223,7 @@ class Hub {
       const b = repo.cwds.map(c => this.branchOf?.(c)).find(Boolean);
       repo.branch.classList.toggle('hidden', !b);
       repo.branchInfo = b || null;
+      this.updateGit(repo);
       if (b && repo.branch.dataset.name !== b.name) {
         repo.branch.dataset.name = b.name;
         repo.branch.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="7" r="2.2"/><path d="M6 7.2v9.6M18 9.2c0 4.5-6 3.8-11 7.6"/></svg>';
@@ -1340,15 +1341,83 @@ class Hub {
     const tsvn = el('button', 'section-unity repo-tsvn hidden');
     tsvn.type = 'button';
     tsvn.onclick = e => { e.stopPropagation(); if (repo.svnCwd) this.onOpenTactileSvn?.(repo.svnCwd); };
-    head.append(title, branch, count, unity, tsvn);
+    // A git working copy: the Git button opens the Git section (gitpanel.js)
+    // under this row, and the agents move down.
+    const gitBtn = el('button', 'section-unity repo-git hidden');
+    gitBtn.type = 'button';
+    gitBtn.onclick = e => { e.stopPropagation(); this.toggleGit(repo); };
+    head.append(title, branch, count, gitBtn, unity, tsvn);
+    const gitSlot = el('div', 'hub-repo-git');
     const body = el('div', 'hub-repo-body');
-    box.append(head, body);
+    box.append(head, gitSlot, body);
     this.grid.appendChild(box);
-    repo = { name, el: box, title, branch, count, unity, tsvn, body, cwds: [], cwd: null, svnCwd: null };
+    repo = { name, el: box, title, branch, count, unity, tsvn, gitBtn, gitSlot, body, cwds: [], cwd: null, svnCwd: null, gitCwd: null };
     // Drag a repository by its title row to put it before or after the others.
     head.addEventListener('pointerdown', e => this.pressGroup(e, repo));
     this.repos.set(name, repo);
     return repo;
+  }
+
+  // ---------- the Git section ----------
+
+  // Which repositories have their Git section open, by name (kept).
+  gitOpenNames() {
+    if (!this.gitOpen) {
+      try { this.gitOpen = new Set(JSON.parse(localStorage.getItem('hubGitOpen') || '[]')); } catch { this.gitOpen = new Set(); }
+    }
+    return this.gitOpen;
+  }
+
+  // The Git button shows on a repository whose folder is a git working copy;
+  // it counts the changed files once the section has read them.
+  updateGit(repo) {
+    const cwd = repo.cwds.find(c => this.branchOf?.(c)?.vcs === 'git') || null;
+    if (cwd !== repo.gitCwd) {
+      repo.git?.close();
+      repo.git = null;
+      repo.gitSlot.replaceChildren();
+      repo.gitCwd = cwd;
+    }
+    repo.gitBtn.classList.toggle('hidden', !cwd);
+    if (!cwd) return;
+    const open = this.gitOpenNames().has(repo.name);
+    if (open && !repo.git) this.openGit(repo);
+    this.drawGitButton(repo);
+  }
+
+  drawGitButton(repo) {
+    const st = repo.gitStatus;
+    const n = st?.files?.length || 0;
+    const open = !!repo.git;
+    repo.gitBtn.classList.toggle('open', open);
+    repo.gitBtn.innerHTML = `${GIT_ICON}<span>Git</span>${n ? `<span class="repo-git-count">${n}</span>` : ''}${st?.ahead ? `<span class="repo-git-ab">↑${st.ahead}</span>` : ''}${st?.behind ? `<span class="repo-git-ab">↓${st.behind}</span>` : ''}<span class="git-caret">${open ? '▴' : '▾'}</span>`;
+    repo.gitBtn.title = open ? 'Hide the Git section' : 'Show the Git section: changes, commit, pull, push, branches and history';
+  }
+
+  openGit(repo) {
+    repo.git = new GitSection(repo.gitCwd, { onStatus: st => { repo.gitStatus = st; this.drawGitButton(repo); } });
+    repo.gitSlot.replaceChildren(repo.git.el);
+    repo.git.open();
+  }
+
+  toggleGit(repo) {
+    const names = this.gitOpenNames();
+    if (repo.git) {
+      repo.git.close();
+      repo.git = null;
+      const slot = repo.gitSlot;
+      const h = slot.offsetHeight;
+      slot.animate([{ height: `${h}px`, opacity: 1 }, { height: '0px', opacity: 0 }], { duration: 220, easing: 'ease-in' }).onfinish = () => { if (!repo.git) slot.replaceChildren(); };
+      names.delete(repo.name);
+    } else {
+      this.openGit(repo);
+      const slot = repo.gitSlot;
+      const h = slot.offsetHeight;
+      slot.animate([{ height: '0px', opacity: 0 }, { height: `${h}px`, opacity: 1 }], { duration: 280, easing: 'cubic-bezier(.2,.9,.25,1.04)' });
+      names.add(repo.name);
+    }
+    try { localStorage.setItem('hubGitOpen', JSON.stringify([...names])); } catch { /* not kept */ }
+    this.drawGitButton(repo);
   }
 
   // The TactileSVN buttons of the repositories: states maps a folder to what

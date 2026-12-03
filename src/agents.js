@@ -680,6 +680,39 @@ function summarizeTitle(config, text) {
   });
 }
 
+// A commit message for a diff (the Hub's Git section): a short first line,
+// then a few lines on what changed, when the change is big. Same kind of call
+// as summarizeTitle. Resolves with the text, or null.
+function commitMessage(config, diff, recent = []) {
+  return new Promise(resolve => {
+    const proc = spawnHelper(config,
+      ['-p', '--model', 'haiku', '--output-format', 'json', '--strict-mcp-config', '--tools', '', '--no-session-persistence'],
+      { cwd: os.tmpdir(), env: childEnv(config.env), stdio: ['pipe', 'pipe', 'ignore'] });
+    helperProcesses.add(proc);
+    let out = '';
+    const timer = setTimeout(() => { killTree(proc); }, 60000);
+    proc.stdout.on('data', d => { out += d; });
+    proc.on('error', () => resolve(null));
+    proc.on('close', () => {
+      clearTimeout(timer);
+      helperProcesses.delete(proc);
+      try {
+        const result = JSON.parse(out);
+        if (result.is_error || typeof result.result !== 'string') return resolve(null);
+        resolve(result.result.trim().replace(/^```\w*\n?|\n?```$/g, '').trim() || null);
+      } catch {
+        resolve(null);
+      }
+    });
+    proc.stdin.end(
+      'Write a git commit message for this diff. The first line is a summary of at most 72 characters, in the imperative ("Add ...", "Fix ..."). '
+      + 'If the change is bigger than one small thing, add an empty line and then a few short lines on what changed and why. '
+      + 'Reply with only the message: no quotes, no code fences, no preamble.\n\n'
+      + (recent.length ? 'Recent commit messages in this repository, for their style:\n' + recent.slice(0, 8).join('\n') + '\n\n' : '')
+      + 'Diff:\n' + String(diff).slice(0, 60000));
+  });
+}
+
 // How hard a task is, for the Auto model (automodel.js in the window): Haiku
 // rates it 1 (quick and simple), 2 (normal work) or 3 (hard). Same kind of
 // call as summarizeTitle. context: for a follow-up message, the task it
@@ -1107,4 +1140,4 @@ function readDrivePath(config, folderId) {
 const fs = require('fs');
 const path = require('path');
 
-module.exports = { AgentManager, measurePipeline, pipelineSnapshot, fetchModels, findClaude, summarizeTitle, rateTask, pickGame, readPmTasks, readDrivePath, mergeNotes, suggestFollowUps, fetchUsage, setProviderLimited, compactTokens, SYSTEM_PROMPT, EDIT_PROMPT, READ_TOOLS_PROMPT };
+module.exports = { AgentManager, measurePipeline, pipelineSnapshot, fetchModels, findClaude, summarizeTitle, commitMessage, rateTask, pickGame, readPmTasks, readDrivePath, mergeNotes, suggestFollowUps, fetchUsage, setProviderLimited, compactTokens, SYSTEM_PROMPT, EDIT_PROMPT, READ_TOOLS_PROMPT };

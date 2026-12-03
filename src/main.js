@@ -741,6 +741,30 @@ app.whenReady().then(() => {
     return unity.unity ? unity : require('./gameengineapp').status(cwd);
   });
   ipcMain.handle('unity:open', (_e, cwd) => (require('./unityapp').status(cwd).then(s => s.unity ? require('./unityapp') : require('./gameengineapp'))).then(m => m.open(cwd)));
+  // The Hub's Git section (src/gitpanel.js). Each call resolves with its
+  // result, or with { error } when git refused.
+  {
+    const gp = () => require('./gitpanel');
+    const wrap = fn => (_e, ...args) => fn(...args).catch(err => ({ error: String(err?.message || err) }));
+    ipcMain.handle('git:status', wrap(cwd => gp().status(cwd)));
+    ipcMain.handle('git:diff', wrap((cwd, files) => gp().diff(cwd, files)));
+    ipcMain.handle('git:commit', wrap((cwd, files, message) => gp().commit(cwd, files, message)));
+    ipcMain.handle('git:pull', wrap(cwd => gp().pull(cwd)));
+    ipcMain.handle('git:push', wrap(cwd => gp().push(cwd)));
+    ipcMain.handle('git:fetch', wrap(cwd => gp().fetch(cwd)));
+    ipcMain.handle('git:branches', wrap(cwd => gp().branches(cwd)));
+    ipcMain.handle('git:switch', wrap((cwd, name, create) => gp().switchTo(cwd, name, create)));
+    ipcMain.handle('git:log', wrap(cwd => gp().log(cwd)));
+    ipcMain.handle('git:show', wrap((cwd, hash) => gp().show(cwd, hash)));
+    ipcMain.handle('git:discard', wrap((cwd, files) => gp().discard(cwd, files)));
+    ipcMain.handle('git:message', wrap(async (cwd, files) => {
+      const [text, commits] = await Promise.all([gp().diff(cwd, files), gp().log(cwd).catch(() => [])]);
+      if (!text.trim()) throw new Error('The ticked files have no changes to describe.');
+      const msg = await require('./agents').commitMessage(getConfig(), text, commits.map(c => c.subject));
+      if (!msg) throw new Error('Could not write a message. Try again.');
+      return msg;
+    }));
+  }
   ipcMain.handle('tsvn:status', (_e, cwd) => require('./tactilesvn').status(cwd));
   ipcMain.handle('tsvn:open', (_e, cwd) => require('./tactilesvn').open(cwd));
   ipcMain.handle('window:titleDoubleClick', () => {
