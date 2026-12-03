@@ -1412,10 +1412,12 @@ class Hub {
     repo.branch.classList.toggle('git-open', open);
     if (repo.gitCwd) repo.branch.title = `Git branch: ${repo.branchInfo?.name || ''}\nClick to ${open ? 'hide' : 'show'} the Git section: changes, commit, pull, push, branches and history`;
     else if (repo.branchInfo) repo.branch.title = `${repo.branchInfo.vcs === 'svn' ? 'SVN' : 'Git'} branch: ${repo.branchInfo.name}\nClick to see what it changed (Branch diff)`;
-    const n = repo.gitCwd ? repo.gitStatus?.files?.length || 0 : 0;
+    const st = repo.gitCwd ? repo.gitStatus : null;
+    const n = st?.files?.length || 0;
     repo.gitCount.classList.toggle('hidden', open || !n);
-    repo.gitCount.textContent = `${n} change${n === 1 ? '' : 's'}`;
-    repo.gitCount.title = `${n} file${n === 1 ? '' : 's'} changed since the last commit: click to see them`;
+    // Lines added (green) and removed (red) since the last commit.
+    repo.gitCount.replaceChildren(el('span', 'add', `+${st?.added || 0}`), el('span', 'del', `-${st?.removed || 0}`));
+    repo.gitCount.title = `${n} file${n === 1 ? '' : 's'} changed since the last commit: ${st?.added || 0} lines added, ${st?.removed || 0} removed. Click to see them`;
   }
 
   openGit(repo) {

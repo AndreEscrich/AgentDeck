@@ -4616,9 +4616,10 @@ input.tickets-assist-input:focus { outline: none; border-color: var(--accent); }
 /* The Git button in a repository's header, and the Git section under it
    (gitpanel.js). */
 .hub-repo-branch.git-open { color: var(--text); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
-.hub-repo-changes { margin-left: -4px; padding: 1px 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--busy) 40%, transparent); background: color-mix(in srgb, var(--busy) 10%, transparent);
-  color: var(--busy); font-size: 11.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
-.hub-repo-changes:hover { border-color: var(--busy); }
+.hub-repo-changes { display: inline-flex; gap: 6px; margin-left: -4px; padding: 1px 4px; border: none; background: none; font: 700 12px var(--mono); cursor: pointer; white-space: nowrap; border-radius: 6px; }
+.hub-repo-changes .add { color: var(--ok); }
+.hub-repo-changes .del { color: var(--err); }
+.hub-repo-changes:hover { background: var(--bg-hover); }
 .git-btn .git-caret { font-size: 9px; color: var(--text-faint); }
 .hub-repo-git { overflow: hidden; }
 .git-section { margin: 0 4px 12px; padding: 10px 12px 12px; border-radius: 14px; background: #15110d; border: 1px solid #2f261e; cursor: default; }

@@ -71,6 +71,28 @@ async function status(cwd) {
       res.files.push({ path: line.slice(2), kind: 'new', untracked: true, staged: false, unstaged: true });
     }
   }
+  // Lines added and removed since the last commit (binary files left out;
+  // new files count all their lines, up to 2 MB each).
+  res.added = 0;
+  res.removed = 0;
+  if (res.files.length) {
+    const hasHead = await git(root, ['rev-parse', '--verify', '-q', 'HEAD'], { ok: [0, 1] }).then(s => !!s.trim());
+    const num = await git(root, ['diff', hasHead ? 'HEAD' : '--cached', '--numstat', '-M']).catch(() => '');
+    for (const line of num.split('\n')) {
+      const m = /^(\d+)\t(\d+)\t/.exec(line);
+      if (m) { res.added += +m[1]; res.removed += +m[2]; }
+    }
+    for (const f of res.files.filter(x => x.untracked).slice(0, 500)) {
+      try {
+        const full = path.join(root, f.path);
+        if (fs.statSync(full).size > 2 * 1024 * 1024) continue;
+        const buf = fs.readFileSync(full);
+        if (buf.includes(0)) continue;
+        const text = buf.toString('utf8');
+        res.added += text ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0) : 0;
+      } catch { /* gone or unreadable */ }
+    }
+  }
   return res;
 }
 
