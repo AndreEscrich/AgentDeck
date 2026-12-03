@@ -725,7 +725,10 @@ class GitSection {
         if (b.remote && !remoteHead) { remoteHead = true; list.append(el('div', 'git-menu-group', 'On the server')); }
         const item = el('button', 'git-menu-item' + (b.current ? ' current' : ''));
         item.type = 'button';
-        item.append(el('span', 'git-menu-name', (b.current ? '● ' : '') + b.name), el('span', 'git-meta', b.when.replace(/ ago$/, '')));
+        // Server branches sit under "On the server", so "origin/" adds nothing.
+        const label = b.remote ? b.name.replace(/^origin\//, '') : b.name;
+        item.append(el('span', 'git-menu-name', (b.current ? '● ' : '') + label), el('span', 'git-meta', b.when.replace(/ ago$/, '')));
+        if (label !== b.name) item.title = b.name;
         item.onclick = () => { if (!b.current) pick(b.name, false); else close(); };
         list.append(item);
       }
