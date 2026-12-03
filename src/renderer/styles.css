@@ -4615,13 +4615,11 @@ input.tickets-assist-input:focus { outline: none; border-color: var(--accent); }
 
 /* The Git button in a repository's header, and the Git section under it
    (gitpanel.js). */
-.hub-repo-head .repo-git:not(.hidden) ~ .section-unity { margin-left: 6px; }
-.repo-git { gap: 6px; }
-.repo-git svg { color: #f0703a; }
-.repo-git.open { color: var(--text); border-color: color-mix(in srgb, #f0703a 55%, transparent); background: color-mix(in srgb, #f0703a 10%, transparent); }
-.repo-git-count { min-width: 16px; padding: 0 5px; border-radius: 99px; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); font-size: 11px; font-weight: 700; text-align: center; }
-.repo-git-ab { font-family: var(--mono); font-size: 11px; color: var(--text-dim); }
-.repo-git .git-caret, .git-btn .git-caret { font-size: 9px; color: var(--text-faint); }
+.hub-repo-branch.git-open { color: var(--text); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.hub-repo-changes { margin-left: -4px; padding: 1px 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--busy) 40%, transparent); background: color-mix(in srgb, var(--busy) 10%, transparent);
+  color: var(--busy); font-size: 11.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.hub-repo-changes:hover { border-color: var(--busy); }
+.git-btn .git-caret { font-size: 9px; color: var(--text-faint); }
 .hub-repo-git { overflow: hidden; }
 .git-section { margin: 0 4px 12px; padding: 10px 12px 12px; border-radius: 14px; background: #15110d; border: 1px solid #2f261e; cursor: default; }
 .git-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

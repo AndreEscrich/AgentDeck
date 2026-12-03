@@ -1223,13 +1223,13 @@ class Hub {
       const b = repo.cwds.map(c => this.branchOf?.(c)).find(Boolean);
       repo.branch.classList.toggle('hidden', !b);
       repo.branchInfo = b || null;
-      this.updateGit(repo);
       if (b && repo.branch.dataset.name !== b.name) {
         repo.branch.dataset.name = b.name;
         repo.branch.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="7" r="2.2"/><path d="M6 7.2v9.6M18 9.2c0 4.5-6 3.8-11 7.6"/></svg>';
         repo.branch.appendChild(document.createTextNode(b.name));
         repo.branch.title = `${b.vcs === 'svn' ? 'SVN' : 'Git'} branch: ${b.name}\nClick to see what it changed (Branch diff)`;
       }
+      this.updateGit(repo);
     }
     if (before) {
       for (const [repo, r] of before) {
@@ -1328,11 +1328,17 @@ class Hub {
     const box = el('div', 'hub-repo');
     const head = el('div', 'hub-repo-head');
     const title = el('span', 'hub-repo-name', name || 'No folder');
-    // The branch its working copy is on (git or svn), when known. Clicking
-    // it opens that branch in the Branch diff view.
+    // The branch its working copy is on (git or svn), when known. On a git
+    // working copy a click opens or closes the Git section (gitpanel.js)
+    // under this row, and the agents move down; on SVN it opens the branch
+    // in the Branch diff view.
     const branch = el('button', 'hub-repo-branch hidden');
     branch.type = 'button';
-    branch.onclick = e => { e.stopPropagation(); if (repo.branchInfo) this.onOpenBranch?.(repo.branchInfo); };
+    branch.onclick = e => {
+      e.stopPropagation();
+      if (repo.gitCwd) this.toggleGit(repo);
+      else if (repo.branchInfo) this.onOpenBranch?.(repo.branchInfo);
+    };
     const count = el('span', 'hub-repo-count');
     const unity = el('button', 'section-unity hidden');
     unity.type = 'button';
@@ -1341,17 +1347,17 @@ class Hub {
     const tsvn = el('button', 'section-unity repo-tsvn hidden');
     tsvn.type = 'button';
     tsvn.onclick = e => { e.stopPropagation(); if (repo.svnCwd) this.onOpenTactileSvn?.(repo.svnCwd); };
-    // A git working copy: the Git button opens the Git section (gitpanel.js)
-    // under this row, and the agents move down.
-    const gitBtn = el('button', 'section-unity repo-git hidden');
-    gitBtn.type = 'button';
-    gitBtn.onclick = e => { e.stopPropagation(); this.toggleGit(repo); };
-    head.append(title, branch, count, gitBtn, unity, tsvn);
+    // A git working copy with uncommitted changes: how many files, after
+    // the branch, while the Git section is closed (a click opens it).
+    const gitCount = el('button', 'hub-repo-changes hidden');
+    gitCount.type = 'button';
+    gitCount.onclick = e => { e.stopPropagation(); if (repo.gitCwd) this.toggleGit(repo); };
+    head.append(title, branch, gitCount, count, unity, tsvn);
     const gitSlot = el('div', 'hub-repo-git');
     const body = el('div', 'hub-repo-body');
     box.append(head, gitSlot, body);
     this.grid.appendChild(box);
-    repo = { name, el: box, title, branch, count, unity, tsvn, gitBtn, gitSlot, body, cwds: [], cwd: null, svnCwd: null, gitCwd: null };
+    repo = { name, el: box, title, branch, count, unity, tsvn, gitCount, gitSlot, body, cwds: [], cwd: null, svnCwd: null, gitCwd: null };
     // Drag a repository by its title row to put it before or after the others.
     head.addEventListener('pointerdown', e => this.pressGroup(e, repo));
     this.repos.set(name, repo);
@@ -1378,20 +1384,38 @@ class Hub {
       repo.gitSlot.replaceChildren();
       repo.gitCwd = cwd;
     }
-    repo.gitBtn.classList.toggle('hidden', !cwd);
-    if (!cwd) return;
+    if (!cwd) { repo.gitStatus = null; this.drawGitButton(repo); return; }
+    // One timer for all repositories: reads again what the closed ones changed.
+    this.gitTick = this.gitTick || setInterval(() => {
+      for (const r of this.repos.values()) if (r.gitCwd && !r.git && !r.el.classList.contains('hidden')) this.updateGit(r);
+    }, 21000);
     const open = this.gitOpenNames().has(repo.name);
     if (open && !repo.git) this.openGit(repo);
+    // Closed, it reads the status now and then (every 20 seconds at most),
+    // for the count after the branch.
+    if (!repo.git && !repo.gitAsking && Date.now() - (repo.gitAt || 0) > 20000 && !document.hidden) {
+      repo.gitAsking = true;
+      window.deck.git.status(cwd).then(st => {
+        repo.gitAsking = false;
+        repo.gitAt = Date.now();
+        if (repo.gitCwd !== cwd || st?.error) return;
+        repo.gitStatus = st;
+        this.drawGitButton(repo);
+      });
+    }
     this.drawGitButton(repo);
   }
 
+  // The branch button's tooltip and look, and the count after it.
   drawGitButton(repo) {
-    const st = repo.gitStatus;
-    const n = st?.files?.length || 0;
     const open = !!repo.git;
-    repo.gitBtn.classList.toggle('open', open);
-    repo.gitBtn.innerHTML = `${GIT_ICON}<span>Git</span>${n ? `<span class="repo-git-count">${n}</span>` : ''}${st?.ahead ? `<span class="repo-git-ab">↑${st.ahead}</span>` : ''}${st?.behind ? `<span class="repo-git-ab">↓${st.behind}</span>` : ''}<span class="git-caret">${open ? '▴' : '▾'}</span>`;
-    repo.gitBtn.title = open ? 'Hide the Git section' : 'Show the Git section: changes, commit, pull, push, branches and history';
+    repo.branch.classList.toggle('git-open', open);
+    if (repo.gitCwd) repo.branch.title = `Git branch: ${repo.branchInfo?.name || ''}\nClick to ${open ? 'hide' : 'show'} the Git section: changes, commit, pull, push, branches and history`;
+    else if (repo.branchInfo) repo.branch.title = `${repo.branchInfo.vcs === 'svn' ? 'SVN' : 'Git'} branch: ${repo.branchInfo.name}\nClick to see what it changed (Branch diff)`;
+    const n = repo.gitCwd ? repo.gitStatus?.files?.length || 0 : 0;
+    repo.gitCount.classList.toggle('hidden', open || !n);
+    repo.gitCount.textContent = `${n} change${n === 1 ? '' : 's'}`;
+    repo.gitCount.title = `${n} file${n === 1 ? '' : 's'} changed since the last commit: click to see them`;
   }
 
   openGit(repo) {
