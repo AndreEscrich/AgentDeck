@@ -252,8 +252,8 @@ async function callTool(name, args) {
 //
 // PM keeps an assignee as the text it was given plus the person's id. So a
 // ticket assigned with an email (an agent or a person typed the email) shows
-// "andree@tactile.dk", while the same person on another ticket shows
-// "André Escrich González". The app learns each id's name from the tickets
+// "jane@example.com", while the same person on another ticket shows
+// "Jane Doe". The app learns each id's name from the tickets
 // it reads, and shows that name for the email too.
 const nameById = new Map();    // assigneeId -> the name PM shows
 const emailById = new Map();   // assigneeId -> an email it was given as

@@ -7,7 +7,7 @@ description: Write and post a Tactile PM task comment (revision, builds link, ch
 
 Write the QA-ready comment for a Tactile PM task and post it on the task with the PM editor's formatting (see sections 4 and 5).
 
-Arguments (all optional, in any order): a task key or URL (`ADSS-290`, `https://pm.tactilews.com/pm/items/ADSS-290`) and/or an SVN revision number.
+Arguments (all optional, in any order): a task key or URL (`ABC-123`, `https://pm.tactilews.com/pm/items/ABC-123`) and/or an SVN revision number.
 
 ## 0. Identify me
 
