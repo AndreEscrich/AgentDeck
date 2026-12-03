@@ -4757,6 +4757,7 @@ input.tickets-assist-input:focus { outline: none; border-color: var(--accent); }
 .git-sb-changes.bad { color: var(--err); }
 .git-sb-sync { font-family: var(--mono); color: var(--accent); }
 .git-sb-read { margin-left: auto; color: var(--text-faint); }
+.git-sb-read.bad { color: var(--busy); cursor: help; }
 .git-sb-dim { color: var(--text-faint); }
 
 /* The branch menu (Switch, Branch) */

@@ -4,8 +4,11 @@
 //
 // - The toolbar: Pull (with how many commits are new on the server), Commit,
 //   Review (every diff), Switch and Branch (the branches: switch to one, or
-//   make a new one), Revert (throw away the ticked files' changes), then
-//   Fetch, Push (with how many of yours are not there yet) and Refresh.
+//   make a new one), Revert (throw away the ticked files' changes), Push
+//   (with how many of yours are not there yet) and Refresh. The server is
+//   asked for new commits (git fetch) when the section opens, every 3
+//   minutes while it is open, and on Refresh, so Pull's count is current
+//   without a Fetch button.
 // - Working copy (left): the repository and its folders with changes, as a
 //   tree with counts; a click on a folder shows only its files in Changes.
 // - Changes (middle): each changed file with a tick box, its kind (M, A, D,
@@ -21,7 +24,7 @@
 // - Recent commits (bottom right): the last commits by day; ↑ marks the ones
 //   not pushed yet. A click shows what the commit changed in Diff.
 // - The status bar: the repository, branch, last commit, changes and
-//   conflicts, and when git was last read.
+//   conflicts, and when the server was last asked.
 //
 // The commands run in the main process (src/gitpanel.js). Push and pull use
 // your own git setup (credential helper or SSH key); nothing force-pushes.
@@ -64,7 +67,10 @@ class GitSection {
     this.busy = '';           // what runs now ("Pushing…")
     this.error = '';
     this.log = [];
-    this.readAt = 0;          // when git was last read (the status bar)
+    this.readAt = 0;          // when git was last read
+    this.fetchedAt = 0;       // when the server was last asked for new commits (the status bar)
+    this.fetching = false;
+    this.fetchError = '';     // why the last fetch failed (no network, no access)
     this.el = el('div', 'git-section');
     // Clicks and drags in here are not clicks on the repository or its panels.
     for (const ev of ['click', 'pointerdown', 'dblclick']) this.el.addEventListener(ev, e => e.stopPropagation());
@@ -133,16 +139,37 @@ class GitSection {
   }
 
   open() {
-    this.refresh();
+    this.refresh().then(() => this.sync());
     clearInterval(this.timer);
-    // Reads again every 10 seconds while it shows, so agents' edits appear;
-    // the status bar's "read … ago" counts up in between.
+    // Reads again every 10 seconds while it shows, so agents' edits appear,
+    // and asks the server every 3 minutes; the status bar's "… ago" counts
+    // up in between.
     let tick = 0;
     this.timer = setInterval(() => {
       if (document.hidden || !this.el.isConnected) return;
-      if (++tick % 2 === 0 && !this.busy) this.refresh(true);
+      tick++;
+      if (tick % 36 === 0) this.sync();
+      else if (tick % 2 === 0 && !this.busy) this.refresh(true);
       else this.renderStatusBar();
     }, 5000);
+  }
+
+  // Asks the server for its new commits and branches (git fetch: none of
+  // your files change), then reads git again. Quiet: it does not block the
+  // other buttons or write to Output; a failure (no network, no access)
+  // shows in the status bar, not as an error.
+  async sync() {
+    if (this.fetching || this.busy) return;
+    this.fetching = true;
+    this.renderToolbar();
+    this.renderStatusBar();
+    const r = await window.deck.git.fetch(this.cwd).catch(err => ({ error: String(err?.message || err) }));
+    this.fetching = false;
+    if (r?.error) this.fetchError = r.error.trim().split('\n').filter(Boolean).slice(-2).join(' ');
+    else { this.fetchError = ''; this.fetchedAt = Date.now(); }
+    this.dirty = true;
+    await this.refresh(true);
+    this.renderToolbar();
   }
 
   close() { clearInterval(this.timer); this.timer = null; }
@@ -274,15 +301,16 @@ class GitSection {
         disabled: !ticked, title: ticked ? `Throw away the changes of the ${ticked} ticked file${ticked === 1 ? '' : 's'}` : 'Nothing ticked to revert',
       }),
       sep(),
-      this.tool('fetch', 'Fetch', () => this.run('Fetch', 'Fetching…', () => window.deck.git.fetch(this.cwd)), { title: 'Read the server\'s new commits and branches (changes none of your files)' }),
       this.tool('push', 'Push', () => this.push(), {
         badge: st?.ahead || 0, hot: !!st?.ahead || !!(st && !st.upstream && st.head),
         title: st?.upstream ? (st.ahead ? `Send your ${st.ahead} commit${st.ahead === 1 ? '' : 's'} to ${st.upstream}` : 'Nothing to push') : 'Send this branch to the server (origin)',
       }),
     );
     const right = el('div', 'git-toolbar-right');
-    if (this.busy) right.append(el('span', 'git-busy', this.busy));
-    right.append(this.tool('refresh', 'Refresh', () => { this.dirty = true; this.refresh(); }, { title: 'Read git again' }));
+    if (this.busy || this.fetching) right.append(el('span', 'git-busy', this.busy || 'Asking the server…'));
+    const refresh = this.tool('refresh', 'Refresh', () => { this.dirty = true; this.refresh(); this.sync(); }, { title: 'Ask the server for new commits (fetch: none of your files change) and read git again' });
+    refresh.disabled = !!this.busy || this.fetching;
+    right.append(refresh);
     this.toolbar.append(right);
   }
 
@@ -312,8 +340,13 @@ class GitSection {
     if (st.head) bar.append(el('span', 'git-sb-head', st.head));
     bar.append(changes);
     if (st.ahead || st.behind) bar.append(el('span', 'git-sb-sync', `${st.ahead ? '↑' + st.ahead : ''}${st.ahead && st.behind ? ' ' : ''}${st.behind ? '↓' + st.behind : ''}`));
-    const ago = this.readAt ? Math.max(0, Math.round((Date.now() - this.readAt) / 1000)) : null;
-    bar.append(el('span', 'git-sb-read', ago == null ? '' : ago < 5 ? 'read just now' : ago < 60 ? `read ${ago} seconds ago` : `read ${Math.round(ago / 60)} min ago`));
+    // When the server was last asked (the counts to pull are as of then).
+    const ago = this.fetchedAt ? Math.max(0, Math.round((Date.now() - this.fetchedAt) / 1000)) : null;
+    const when = ago == null ? '' : ago < 5 ? 'just now' : ago < 60 ? `${ago} seconds ago` : `${Math.round(ago / 60)} min ago`;
+    const synced = el('span', 'git-sb-read' + (this.fetchError && !this.fetching ? ' bad' : ''),
+      this.fetching ? 'asking the server…' : this.fetchError ? `server not reached${when ? ` · last sync ${when}` : ''}` : when ? `last sync ${when}` : '');
+    synced.title = this.fetchError ? `git fetch failed: ${this.fetchError}\nPull and Push counts may be out of date. Refresh tries again.` : 'When the server was last asked for new commits (every 3 minutes while this is open, and on Refresh)';
+    bar.append(synced);
   }
 
   // ---------- Working copy ----------
