@@ -4789,6 +4789,7 @@ input.tickets-assist-input:focus { outline: none; border-color: var(--accent); }
 .git-menu-item.current { color: var(--accent); cursor: default; }
 .git-menu-item.make { color: var(--ok); }
 .git-menu-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
+.git-menu-tag { flex: none; padding: 0 6px; border-radius: 999px; background: var(--bg-hover); color: var(--text-faint); font-size: 10.5px; line-height: 16px; }
 .git-menu-group { padding: 8px 9px 3px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-faint); }
 .git-meta { font-size: 11px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
 

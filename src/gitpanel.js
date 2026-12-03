@@ -219,15 +219,20 @@ async function fetch(cwd) {
 }
 
 // Local branches, then remote ones without a local branch of the same name,
-// each newest first: [{ name, remote, current, when }].
+// each newest first: [{ name, remote, current, when, author, mine }].
+// Git keeps no branch creator, so author is whoever made the newest commit
+// on it; mine is whether that is this computer's git user.
 async function branches(cwd) {
   const root = await rootOf(cwd);
-  const out = await git(root, ['for-each-ref', '--sort=-committerdate', '--format=%(refname)%09%(committerdate:relative)%09%(HEAD)', 'refs/heads', 'refs/remotes']);
+  const out = await git(root, ['for-each-ref', '--sort=-committerdate', '--format=%(refname)%09%(committerdate:relative)%09%(HEAD)%09%(authorname)%09%(authoremail)', 'refs/heads', 'refs/remotes']);
+  const me = await Promise.all(['user.name', 'user.email'].map(k => git(root, ['config', k], { ok: [0, 1] }).then(s => s.trim().toLowerCase()).catch(() => '')));
   const local = [], remote = [];
   for (const line of out.split('\n').filter(Boolean)) {
-    const [ref, when, head] = line.split('\t');
-    if (ref.startsWith('refs/heads/')) local.push({ name: ref.slice(11), remote: false, current: head === '*', when });
-    else if (!ref.endsWith('/HEAD')) remote.push({ name: ref.slice(13), remote: true, current: false, when });
+    const [ref, when, head, author = '', email = ''] = line.split('\t');
+    const mail = email.replace(/^<|>$/g, '').toLowerCase();
+    const mine = !!((me[1] && mail === me[1]) || (me[0] && author.toLowerCase() === me[0]));
+    if (ref.startsWith('refs/heads/')) local.push({ name: ref.slice(11), remote: false, current: head === '*', when, author, mine });
+    else if (!ref.endsWith('/HEAD')) remote.push({ name: ref.slice(13), remote: true, current: false, when, author, mine });
   }
   const names = new Set(local.map(b => b.name));
   return [...local, ...remote.filter(b => !names.has(b.name.replace(/^[^/]+\//, '')))];

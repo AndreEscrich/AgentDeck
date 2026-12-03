@@ -711,29 +711,54 @@ class GitSection {
     };
     const draw = () => {
       const q = search.value.trim();
-      const shown = branches.filter(b => !q || b.name.toLowerCase().includes(q.toLowerCase())).sort((a, b) => b.current - a.current).slice(0, 60);
+      const ql = q.toLowerCase();
+      // Merging into the current branch, so it is not offered.
+      const found = branches.filter(b => !(merge && b.current) && (!q || b.name.toLowerCase().includes(ql) || (b.author || '').toLowerCase().includes(ql)));
       list.replaceChildren();
-      if (q && !merge && !branches.some(b => b.name === q || b.name.replace(/^[^/]+\//, '') === q)) {
+      const taken = branches.find(b => b.name === q || b.name.replace(/^[^/]+\//, '') === q);
+      if (q && !merge && !taken) {
         const make = el('button', 'git-menu-item make');
         make.type = 'button';
-        make.append(el('span', null, `+ New branch "${q}"`), el('span', 'git-meta', 'from here'));
+        make.append(el('span', null, `+ New branch "${q}"`), el('span', 'git-meta', `from ${this.status?.branch || 'here'}`));
         make.onclick = () => pick(q, true);
         list.append(make);
       }
-      let remoteHead = false;
-      for (const b of shown) {
-        if (b.remote && !remoteHead) { remoteHead = true; list.append(el('div', 'git-menu-group', 'On the server')); }
-        const item = el('button', 'git-menu-item' + (b.current ? ' current' : ''));
-        item.type = 'button';
-        // Server branches sit under "On the server", so "origin/" adds nothing.
-        const label = b.remote ? b.name.replace(/^origin\//, '') : b.name;
-        item.append(el('span', 'git-menu-name', (b.current ? '● ' : '') + label), el('span', 'git-meta', b.when.replace(/ ago$/, '')));
-        if (label !== b.name) item.title = b.name;
-        item.onclick = () => { if (!b.current) pick(b.name, false); else close(); };
-        list.append(item);
+      // Branch only names a new branch: no list to pick from.
+      if (make) {
+        if (!q) list.append(el('div', 'git-note', `Type a name. The new branch starts from ${this.status?.branch || 'where you are'} and you switch to it.`));
+        else if (taken) list.append(el('div', 'git-note', `${taken.name.replace(/^origin\//, '')} already exists. Use Switch to go to it.`));
+        return;
       }
-      if (merge) for (const item of list.querySelectorAll('.git-menu-item.current')) item.remove();
-      if (!list.children.length || (merge && !list.querySelector('.git-menu-item'))) list.replaceChildren(el('div', 'git-note', 'No branch has that name.'));
+      // Grouped by person (who made each branch's newest commit): yours
+      // first, then the others in order of their most recent branch. The
+      // current branch leads its group; server-only ones are tagged.
+      const groups = new Map();
+      for (const b of found) {
+        const key = b.mine ? '\u0000me' : (b.author || 'Unknown');
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(b);
+      }
+      const order = [...groups.keys()].sort((a, b) => (b === '\u0000me') - (a === '\u0000me'));
+      let left = 80;
+      for (const key of order) {
+        if (left <= 0) break;
+        const items = groups.get(key).sort((a, b) => b.current - a.current).slice(0, left);
+        left -= items.length;
+        list.append(el('div', 'git-menu-group', key === '\u0000me' ? 'Yours' : key));
+        for (const b of items) {
+          const item = el('button', 'git-menu-item' + (b.current ? ' current' : ''));
+          item.type = 'button';
+          // "origin/" is noise; the server tag says where it lives.
+          const label = b.remote ? b.name.replace(/^origin\//, '') : b.name;
+          item.append(el('span', 'git-menu-name', (b.current ? '● ' : '') + label));
+          if (b.remote) item.append(el('span', 'git-menu-tag', 'server'));
+          item.append(el('span', 'git-meta', b.when.replace(/ ago$/, '')));
+          item.title = b.remote ? `${b.name}: only on the server${merge ? '' : '; picking it makes a local copy'}` : b.name;
+          item.onclick = () => { if (!b.current) pick(b.name, false); else close(); };
+          list.append(item);
+        }
+      }
+      if (!list.children.length) list.replaceChildren(el('div', 'git-note', q ? 'No branch or person has that name.' : 'There are no other branches.'));
     };
     search.oninput = draw;
     search.onkeydown = e => {
