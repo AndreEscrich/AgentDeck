@@ -1229,6 +1229,8 @@ class Hub {
       repo.el.classList.toggle('pinned', pinned);
       // No panel in it (no agent, no pinned category): only its header.
       repo.el.classList.toggle('bare', !repoCounts.has(name));
+      if (!repoCounts.has(name)) repo.el.title = 'Click to start the next agent here (no category)';
+      else repo.el.removeAttribute('title');
       repo.pin.title = pinned ? 'Unpin: this container goes when its last agent and category are gone' : 'Pin: keep this container in the Hub (its header, branch and Git section) with no agents';
       repo.pin.setAttribute('aria-pressed', String(pinned));
       repo.el.style.order = String(repoPlace.get(name) ?? 1000);
@@ -1245,6 +1247,7 @@ class Hub {
       }
       this.updateGit(repo);
     }
+    this.markBare();
     if (before) {
       for (const [repo, r] of before) {
         if (repo.el.classList.contains('hidden') || !r.height) continue;
@@ -1389,6 +1392,14 @@ class Hub {
       down = null;
       if (moved || e.target.closest('button')) return;
       if (repo.gitCwd && this.gitOpenNames().has(repo.name)) this.toggleGit(repo);
+      else if (box.classList.contains('bare')) this.pickBare(repo);
+    });
+    // A container with only its header (pinned, no panel): a click on it
+    // (outside the header and the Git section) points the message box at
+    // its folder with no category, like a click on a category panel.
+    box.addEventListener('click', e => {
+      if (!box.classList.contains('bare') || this.justDragged || e.target.closest('button, .hub-repo-head, .hub-repo-git')) return;
+      this.pickBare(repo);
     });
     this.repos.set(name, repo);
     return repo;
@@ -1510,11 +1521,26 @@ class Hub {
     }
   }
 
+  // A header-only container: the message box points at its folder, no category.
+  pickBare(repo) {
+    const cwd = repo.gitCwd || repo.cwds[0];
+    if (cwd) this.onPickGroup?.(null, cwd);
+  }
+
   // Outlines the panel the message box points at (key: Category id + "\n" + repository).
+  // A header-only container is outlined when the box points at its folder with no category.
   markSelected(key) {
     this.selectedKey = key;
     for (const sec of this.sections.values()) sec.el.classList.toggle('selected', sec.key === key);
+    this.markBare();
     this.ensureKeyAgent();
+  }
+
+  markBare() {
+    const key = this.selectedKey;
+    for (const repo of this.repos.values()) {
+      repo.el.classList.toggle('selected', !!key && repo.el.classList.contains('bare') && key === `\n${repo.name}`);
+    }
   }
 
   // ---------- choosing with the keyboard ----------

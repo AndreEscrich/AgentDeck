@@ -4816,3 +4816,6 @@ input.tickets-assist-input:focus { outline: none; border-color: var(--accent); }
 .hub-repo.bare .hub-repo-body { display: none; }
 .hub-repo.bare { padding-bottom: 10px; }
 .hub-board.tight .hub-repo.bare { padding-bottom: 7px; }
+.hub-repo.bare { cursor: pointer; transition: border-color 0.2s, box-shadow 0.2s; }
+.hub-repo.bare:hover { border-color: var(--text-faint); }
+.hub-repo.bare.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
