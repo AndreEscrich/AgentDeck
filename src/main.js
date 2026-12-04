@@ -782,6 +782,8 @@ app.whenReady().then(() => {
     ipcMain.handle('git:switch', wrap((cwd, name, create) => gp(cwd).switchTo(cwd, name, create)));
     ipcMain.handle('git:log', wrap((cwd, opts) => gp(cwd).log(cwd, { all: !!opts?.all })));
     ipcMain.handle('git:show', wrap((cwd, hash) => gp(cwd).show(cwd, hash)));
+    // Commits and branches named in an agent's answer (git only).
+    ipcMain.handle('git:resolve', wrap((cwd, tokens) => (gp(cwd).resolve ? gp(cwd).resolve(cwd, tokens) : Promise.resolve([]))));
     ipcMain.handle('git:discard', wrap((cwd, files) => gp(cwd).discard(cwd, files)));
     ipcMain.handle('git:merge', wrap((cwd, name) => gp(cwd).merge(cwd, name)));
     ipcMain.handle('git:abortMerge', wrap(cwd => gp(cwd).abortMerge(cwd)));

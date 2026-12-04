@@ -384,6 +384,37 @@ async function show(cwd, hash) {
   return git(root, ['show', '--format=', '-M', '--no-color', hash]);
 }
 
+// Which of these words (inline code in an agent's answer) are commits or
+// branches of this repository: a commit by its hash (7 to 40 hex digits),
+// a branch by its name (local, or a server's copy such as origin/name).
+async function resolve(cwd, tokens) {
+  const root = await rootOf(cwd);
+  const words = [...new Set((tokens || []).map(String))].filter(t => /^[\w./-]{2,120}$/.test(t) && !t.includes('..')).slice(0, 40);
+  if (!words.length) return [];
+  const refs = (await git(root, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes'], { ok: [0, 128] }).catch(() => ''))
+    .split('\n').filter(r => r && !r.endsWith('/HEAD'));
+  const local = new Set(refs.filter(r => r.startsWith('refs/heads/')).map(r => r.slice(11)));
+  const remote = new Map();
+  for (const r of refs.filter(x => x.startsWith('refs/remotes/'))) {
+    const full = r.slice(13);
+    remote.set(full, full);
+    const bare = full.replace(/^[^/]+\//, '');
+    if (!remote.has(bare)) remote.set(bare, full);
+  }
+  const found = [];
+  for (const t of words) {
+    if (local.has(t) || remote.has(t)) {
+      found.push({ token: t, kind: 'branch', name: local.has(t) ? t : remote.get(t).replace(/^[^/]+\//, ''), local: local.has(t), remote: remote.get(t) || null });
+      continue;
+    }
+    if (!/^[0-9a-f]{7,40}$/i.test(t) || !/\d/.test(t) || !/[a-f]/i.test(t)) continue;
+    const out = await git(root, ['log', '-1', '--format=%H%x09%an%x09%ar%x09%s', `${t}^{commit}`, '--'], { ok: [0, 128] }).catch(() => '');
+    const [hash, author, when, ...subject] = out.trim().split('\t');
+    if (hash && hash.toLowerCase().startsWith(t.toLowerCase())) found.push({ token: t, kind: 'commit', hash, author, when, subject: subject.join('\t') });
+  }
+  return found;
+}
+
 // Throws away the changes of these files: tracked files go back to the last
 // commit, new files go to the Trash (so you can still get them back).
 async function discard(cwd, files) {
@@ -407,6 +438,6 @@ async function discard(cwd, files) {
 }
 
 module.exports = {
-  status, diff, branches, log, show,
+  status, diff, branches, log, show, resolve,
   commit: traced(commit), commitAndPush: traced(commitAndPush), pull: traced(pull), push: traced(push), fetch: traced(fetch), switchTo: traced(switchTo), discard: traced(discard), merge: traced(merge), abortMerge: traced(abortMerge),
 };

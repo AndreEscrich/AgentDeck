@@ -4819,3 +4819,13 @@ input.tickets-assist-input:focus { outline: none; border-color: var(--accent); }
 .hub-repo.bare { cursor: pointer; transition: border-color 0.2s, box-shadow 0.2s; }
 .hub-repo.bare:hover { border-color: var(--text-faint); }
 .hub-repo.bare.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+
+/* Commits and branches named in an answer (render.js markGitRefs) */
+.git-ref { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; vertical-align: -2px; padding: 1px 8px 1px 6px;
+  border: 1px solid var(--border); border-radius: 999px; background: rgba(255, 236, 210, 0.04); color: var(--text-dim);
+  font: inherit; font-size: 0.9em; line-height: 1.5; cursor: pointer; transition: border-color 0.15s, color 0.15s, background 0.15s; }
+.git-ref svg { flex-shrink: 0; color: var(--accent); }
+.git-ref .git-ref-name { font-family: var(--mono); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.git-ref.commit .git-ref-name { color: #8fb8ff; }
+.git-ref .git-ref-subject { color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+.git-ref:hover { color: var(--text); border-color: var(--accent); background: var(--bg-hover); }

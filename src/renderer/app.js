@@ -1365,6 +1365,16 @@ const branchesView = new BranchesView();
 hub.onOpenBranches = () => { sfx('open'); show('branches'); };
 // A group's branch tag: the Branch diff view, with that branch picked.
 hub.onOpenBranch = b => { sfx('open'); show('branches'); branchesView.openBranch(b); };
+// A commit or branch chip in an agent's answer (render.js): a commit opens
+// in its container's Git section in the Hub, a branch in Branch diff.
+window.onGitRef = (ref, cwd) => {
+  if (ref.kind === 'branch') { hub.onOpenBranch({ name: ref.name, vcs: 'git' }); return; }
+  show('hub');
+  requestAnimationFrame(() => {
+    if (hub.showCommit(cwd, ref.hash, repoName(cwd))) sfx('open');
+    else toast(`${repoName(cwd) || 'This folder'} is not in the Hub: pin its container there to open commits in its Git section`);
+  });
+};
 hub.onOpenSettings = () => showSettings();
 // The Gallery: the game's art library (renderer/gallery.js). Use as
 // reference puts the images you picked on the Hub's message box.

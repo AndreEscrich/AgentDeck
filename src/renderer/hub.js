@@ -1470,6 +1470,20 @@ class Hub {
     repo.git.open();
   }
 
+  // A commit named in an agent's answer: open the Git section of the
+  // container that holds this folder and show what the commit changed.
+  // False when no container in the Hub holds it.
+  showCommit(cwd, hash, name) {
+    const shown = [...this.repos.values()].filter(r => r.gitCwd && !r.el.classList.contains('hidden'));
+    const repo = shown.find(r => r.cwds.includes(cwd)) || shown.find(r => r.name === name);
+    if (!repo) return false;
+    if (!repo.git) this.toggleGit(repo);
+    repo.git.preview = { commit: hash };
+    if (repo.git.status) repo.git.render();
+    repo.el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return true;
+  }
+
   toggleGit(repo) {
     const names = this.gitOpenNames();
     if (repo.git) {

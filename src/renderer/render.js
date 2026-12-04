@@ -1361,6 +1361,54 @@ function fileChips(answer, card, files) {
   }
 }
 
+// Commits and branches the answer names as inline code (`27c6a645`,
+// `my_branch`) become chips you can click: a commit opens in the Hub's Git
+// section, a branch in Branch diff (app.js sets window.onGitRef). Main
+// checks each word against the agent's repository first, so a word that
+// only looks like a hash or a branch stays plain code. Answers are drawn
+// again often, so the answers are kept per folder.
+const gitRefCache = new Map();   // cwd -> Map(word -> ref or null)
+const GIT_ICONS = {
+  commit: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M2 12h6M16 12h6"/></svg>',
+  branch: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="7" r="2.2"/><path d="M6 7.2v9.6M18 9.2c0 4.5-6 3.8-11 7.6"/></svg>',
+};
+function markGitRefs(root, cwd) {
+  if (!cwd || !window.deck?.git?.resolve) return;
+  const codes = [...root.querySelectorAll('code')].filter(c => !c.closest('pre, a, button, .changes, .answer-file-link')
+    && /^[\w./-]{2,120}$/.test(c.textContent.trim()) && !c.textContent.includes('..'));
+  if (!codes.length) return;
+  const known = gitRefCache.get(cwd) || new Map();
+  gitRefCache.set(cwd, known);
+  const apply = () => {
+    for (const code of codes) {
+      const ref = known.get(code.textContent.trim());
+      if (ref && code.isConnected) code.replaceWith(gitRefChip(ref, cwd));
+    }
+  };
+  const ask = [...new Set(codes.map(c => c.textContent.trim()))].filter(w => !known.has(w));
+  if (!ask.length) { apply(); return; }
+  window.deck.git.resolve(cwd, ask).then(list => {
+    if (!Array.isArray(list)) return;
+    for (const w of ask) known.set(w, null);
+    for (const r of list) known.set(r.token, r);
+    apply();
+  }).catch(() => {});
+}
+function gitRefChip(ref, cwd) {
+  const chip = el('button', `git-ref ${ref.kind}`);
+  chip.type = 'button';
+  chip.innerHTML = GIT_ICONS[ref.kind];
+  chip.append(el('span', 'git-ref-name', ref.token));
+  if (ref.kind === 'commit') {
+    if (ref.subject) chip.append(el('span', 'git-ref-subject', ref.subject));
+    chip.title = `Commit ${ref.hash.slice(0, 10)} · ${ref.author} · ${ref.when}\n${ref.subject}\nClick to see it in the Hub's Git section`;
+  } else {
+    chip.title = `Branch ${ref.name}${ref.local ? '' : ' (on the server)'}\nClick to see what it changed (Branch diff)`;
+  }
+  chip.onclick = e => { e.preventDefault(); e.stopPropagation(); window.onGitRef?.(ref, cwd); };
+  return chip;
+}
+
 function splitParts(div) {
   statusRow(div);
   const nodes = [...div.children];
@@ -1434,6 +1482,7 @@ function markdown(text, cwd) {
   decorateLinks(div);
   dedupePmCards(div);
   markFileLinks(div, cwd);
+  markGitRefs(div, cwd);
   addJsonCopy(div);
   addShellRun(div, cwd);
   // Tables go in a box that can grow past the chat into the window's free
