@@ -2223,6 +2223,20 @@ hub.onPin = (key, info) => {
   refreshHub();
 };
 
+// Pinned repository containers (the pin in a container's header): they stay
+// in the Hub with no agents, by the repository's name, with a folder in it.
+let pinnedRepos = {};
+try { pinnedRepos = JSON.parse(localStorage.getItem('hubPinnedRepos') || '{}'); } catch { /* none pinned */ }
+hub.repoPins = new Map(Object.entries(pinnedRepos));
+hub.onPinRepo = (name, info) => {
+  sfx('select');
+  if (info) pinnedRepos[name] = info;
+  else delete pinnedRepos[name];
+  hub.repoPins = new Map(Object.entries(pinnedRepos));
+  try { localStorage.setItem('hubPinnedRepos', JSON.stringify(pinnedRepos)); } catch { /* not important */ }
+  refreshHub();
+};
+
 // The Hub has one panel per group and repository. The main process finds the
 // repository (the nearest folder with .git or .svn); until it answers, the
 // agent's folder name is used.

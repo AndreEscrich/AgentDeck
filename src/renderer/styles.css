@@ -4804,3 +4804,15 @@ input.tickets-assist-input:focus { outline: none; border-color: var(--accent); }
   .git-diff { grid-column: 1 / -1; border-left: none !important; border-top: 1px solid #2f261e; }
   .git-filter input { width: 110px; }
 }
+
+/* A repository container's pin (in its header) and a container with no
+   panel in it: only its header (and the Git section when open). */
+.hub-repo-head .repo-pin { margin-left: auto; }
+.hub-repo-head .section-unity:not(.hidden) ~ .repo-pin { margin-left: 0; }
+.hub-repo:hover .repo-pin { opacity: 1; }
+.hub-repo.pinned .repo-pin { opacity: 1; color: var(--accent); border-color: var(--accent); }
+.hub-repo.pinned .repo-pin svg { transform: none; fill: currentColor; }
+.hub-repo.bare .hub-repo-head { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
+.hub-repo.bare .hub-repo-body { display: none; }
+.hub-repo.bare { padding-bottom: 10px; }
+.hub-board.tight .hub-repo.bare { padding-bottom: 7px; }
