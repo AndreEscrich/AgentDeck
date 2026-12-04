@@ -713,6 +713,51 @@ function commitMessage(config, diff, recent = []) {
   });
 }
 
+const PSEUDO_CS_RULES = `You explain TypeScript code to Unity game programmers as "pseudo C#": reading code in the simple, older C# dialect used with Unity, not code that compiles.
+
+Rules:
+1. Unity-era C# only: classes, interfaces, enums, fields, properties, List<T>, Dictionary<K,V>, SortedDictionary, arrays, foreach, for, lambdas, Action/Func, events, null, T? for value types, out parameters, string + or $"...". Never records, tuples, pattern matching (is X x, switch expressions), default interface methods, ref struct, in parameters, init, record struct, top-level statements or other newer syntax.
+2. Real names: types, methods, fields and strings keep their exact spelling (camelCase and snake_case included) so the reader can search for them. Start the block with "// Pseudo C# of <path>".
+3. One comment line under the header names the closest Unity idea: a MonoBehaviour's Update(), one manager looping over all objects, a singleton, a ScriptableObject, an EditorWindow, a UI event.
+4. Add a short "// ⚠" line only where a Unity programmer would guess wrong. The usual ones: a TS object fits an interface just by having the fields (no ": IThing" needed); errors returned instead of thrown; a union with a "kind" field is an enum plus a class with fields per kind, and the compiler makes you handle every kind; plain object literals are data with no class behind them; data stored one array per field (ECS); React re-runs a component function on every change and keeps nothing between runs.
+5. Cut noise: decorators, logging and long bodies go unless they are the point. "..." marks a cut. Keep the lines that carry the idea, and say in a comment when a body is simplified.
+6. Mapping: interface -> interface; class -> class; type alias of an object -> class with fields; union with kind -> enum + class; T | null / T | undefined -> null or float?; number -> float (int when clearly a count or index); boolean -> bool; T[] -> List<T> or T[]; Map -> Dictionary; Set -> HashSet; Record<K,V> -> Dictionary<K,V>; Promise<T> -> Task<T> with a ⚠ note; arrow functions -> lambda / Func / Action; ECS system + query -> one manager's Update() looping over all objects of a kind; React component + store -> UI that rebuilds on a static class's Changed event.
+7. Mark the members this task changed, at the end of their first line: "// + new", "// ~ changed" or "// − removed" (the list is given).
+
+Reply with exactly one \`\`\`csharp code block, then one line starting with "**Take-away:**" and two or three plain sentences on what to remember. Nothing else.`;
+
+// The pseudo C# of one TypeScript type, for Unity programmers (the class
+// diagram's C# view; the rules come from the pseudo-csharp skill). Same kind
+// of call as commitMessage, on Sonnet, because the rules need care.
+// Resolves with markdown, or null.
+function pseudoCsharp(config, { file, name, code, changes = [] }) {
+  return new Promise(resolve => {
+    const proc = spawnHelper(config,
+      ['-p', '--model', 'sonnet', '--output-format', 'json', '--strict-mcp-config', '--tools', '', '--no-session-persistence'],
+      { cwd: os.tmpdir(), env: childEnv(config.env), stdio: ['pipe', 'pipe', 'ignore'] });
+    helperProcesses.add(proc);
+    let out = '';
+    const timer = setTimeout(() => { killTree(proc); }, 120000);
+    proc.stdout.on('data', d => { out += d; });
+    proc.on('error', () => resolve(null));
+    proc.on('close', () => {
+      clearTimeout(timer);
+      helperProcesses.delete(proc);
+      try {
+        const result = JSON.parse(out);
+        if (result.is_error || typeof result.result !== 'string') return resolve(null);
+        resolve(result.result.trim() || null);
+      } catch {
+        resolve(null);
+      }
+    });
+    proc.stdin.end(PSEUDO_CS_RULES + '\n\n'
+      + `File: ${file}\nType: ${name}\n`
+      + (changes.length ? `Members this task changed:\n${changes.join('\n')}\n` : 'No member list: the whole type is shown.\n')
+      + '\nTypeScript:\n```ts\n' + String(code).slice(0, 40000) + '\n```');
+  });
+}
+
 // How hard a task is, for the Auto model (automodel.js in the window): Haiku
 // rates it 1 (quick and simple), 2 (normal work) or 3 (hard). Same kind of
 // call as summarizeTitle. context: for a follow-up message, the task it
@@ -1140,4 +1185,4 @@ function readDrivePath(config, folderId) {
 const fs = require('fs');
 const path = require('path');
 
-module.exports = { AgentManager, measurePipeline, pipelineSnapshot, fetchModels, findClaude, summarizeTitle, commitMessage, rateTask, pickGame, readPmTasks, readDrivePath, mergeNotes, suggestFollowUps, fetchUsage, setProviderLimited, compactTokens, SYSTEM_PROMPT, EDIT_PROMPT, READ_TOOLS_PROMPT };
+module.exports = { AgentManager, measurePipeline, pipelineSnapshot, fetchModels, findClaude, summarizeTitle, commitMessage, pseudoCsharp, rateTask, pickGame, readPmTasks, readDrivePath, mergeNotes, suggestFollowUps, fetchUsage, setProviderLimited, compactTokens, SYSTEM_PROMPT, EDIT_PROMPT, READ_TOOLS_PROMPT };

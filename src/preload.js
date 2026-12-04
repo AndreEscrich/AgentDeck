@@ -55,6 +55,7 @@ contextBridge.exposeInMainWorld('deck', {
   existingFiles: paths => ipcRenderer.invoke('fs:existing', paths),
   csNamespaces: paths => ipcRenderer.invoke('cs:namespaces', paths),
   csModel: (cwd, files) => ipcRenderer.invoke('cs:model', cwd, files),
+  pseudoCs: (cwd, file, node) => ipcRenderer.invoke('cs:pseudo', cwd, file, node),
   describeAsset: (cwd, file) => ipcRenderer.invoke('assets:describe', cwd, file),
   copyText: text => ipcRenderer.invoke('clipboard:write', text),
   slashCommands: cwd => ipcRenderer.invoke('slash:list', cwd),

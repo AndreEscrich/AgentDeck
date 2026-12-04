@@ -508,6 +508,7 @@ async function model(cwd, files) {
           file: f.path,
           folder: path.dirname(f.path).split(path.sep).join('/'),
           line: d.line,
+          endLine: d.endLine,
           members,
           bases: d.bases,
           outer: d.outer || null,
