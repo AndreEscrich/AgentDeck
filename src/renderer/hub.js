@@ -1380,7 +1380,16 @@ class Hub {
     this.grid.appendChild(box);
     repo = { name, el: box, title, branch, count, unity, tsvn, pin, gitCount, gitSlot, body, cwds: [], cwd: null, svnCwd: null, gitCwd: null };
     // Drag a repository by its title row to put it before or after the others.
-    head.addEventListener('pointerdown', e => this.pressGroup(e, repo));
+    let down = null;
+    head.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY }; this.pressGroup(e, repo); });
+    // While the Git section is open, a click anywhere on the title row
+    // (not on its buttons, and not the end of a drag) closes it.
+    head.addEventListener('click', e => {
+      const moved = !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 6;
+      down = null;
+      if (moved || e.target.closest('button')) return;
+      if (repo.gitCwd && this.gitOpenNames().has(repo.name)) this.toggleGit(repo);
+    });
     this.repos.set(name, repo);
     return repo;
   }
