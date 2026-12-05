@@ -89,6 +89,8 @@ function csType(t) {
     x = ret === 'void' ? (args.length ? `Action<${args.join(', ')}>` : 'Action') : `Func<${[...args, ret].join(', ')}>`;
   } else {
     for (let i = 0; i < 4; i++) x = x.replace(/([\w$.]+(?:<[^<>]*>)?)\[\]/g, 'List<$1>');
+    // The ECS schema's field types: i32(), f32(), bool() …
+    x = x.replace(/\b[iu](8|16|32)\b/g, 'int').replace(/\b[iu]64\b/g, 'long').replace(/\bf32\b/g, 'float').replace(/\bf64\b/g, 'double');
     x = x.replace(/\bnumber\b/g, 'float').replace(/\bboolean\b/g, 'bool').replace(/\b(unknown|any)\b/g, 'object').replace(/\bundefined\b/g, 'void')
       .replace(/\bReadonlyMap</g, 'Dictionary<').replace(/\bMap</g, 'Dictionary<').replace(/\bRecord</g, 'Dictionary<')
       .replace(/\bReadonlySet</g, 'HashSet<').replace(/\bSet</g, 'HashSet<').replace(/\bReadonlyArray</g, 'List<').replace(/\bArray</g, 'List<')
@@ -109,6 +111,43 @@ function csMember(m) {
     return `${csType(parts.join(' '))} ${name}`;
   }).join(', ');
   return { ...m, type: m.type ? csType(m.type) : m.type, params };
+}
+
+// The diagram's C# view of TypeScript: the same boxes and arrows, named and
+// worded the way a Unity programmer knows them, from the project's own rules
+// (PROJECT.md: a feature folder is a namespace, its index.ts the facade, its
+// <feature>.di.ts the SystemComposer). Worked out here, no model:
+// - feature board → namespace Board (src itself → Game);
+// - board/index.ts → IBoardFacade, board.di.ts → BoardSystemComposer;
+// - a file's functions and constants (board-map.ts) → static class BoardMap;
+// - ECS: a system → class BoardDropSystem : ISystem, a component → struct :
+//   IComponent, a resource → a singleton class, an event → struct : IEvent,
+//   a data asset → class : ScriptableObject;
+// - type X = 'a' | 'b' → enum X { A, B }; type X = { … } → struct.
+// Ids stay the same, so the layout, the search and the diffs still match;
+// tsName keeps the TypeScript name for the hover text.
+const pascal = s => String(s).split(/[^A-Za-z0-9]+/).filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join('');
+const csNamespace = ns => (!ns ? ns : ns === 'src' ? 'Game' : ns.split('.').map(pascal).join('.'));
+function csView(model) {
+  const nodes = model.nodes.map(n => {
+    if (!isTsFile(n.file)) return n;
+    const c = { ...n, tsName: n.name, namespace: csNamespace(n.namespace) };
+    const feature = pascal(n.namespace === 'src' ? 'Game' : (n.namespace || '').split('.').pop() || n.name);
+    if (n.role === 'facade') Object.assign(c, { name: `I${feature}Facade`, csWord: 'interface' });
+    else if (n.role === 'composer') Object.assign(c, { name: `${feature}SystemComposer`, csWord: 'class' });
+    else if (n.kind === 'module') Object.assign(c, { name: pascal(n.name), csWord: 'static class' });
+    else if (n.kind === 'system') Object.assign(c, { name: /System$/.test(n.name) ? n.name : `${n.name}System`, csWord: 'class', csBase: ' : ISystem' });
+    else if (n.kind === 'component') Object.assign(c, { csWord: 'struct', csBase: ' : IComponent' });
+    else if (n.kind === 'resource') Object.assign(c, { csWord: 'class', csBase: ' (a singleton: one per world)' });
+    else if (n.kind === 'event') Object.assign(c, { csWord: 'struct', csBase: ' : IEvent' });
+    else if (n.kind === 'data') Object.assign(c, { csWord: 'class', csBase: ' : ScriptableObject' });
+    else if (n.kind === 'type' && n.literals?.length) {
+      const change = n.members.find(m => m.change)?.change || null;
+      Object.assign(c, { csWord: 'enum', members: n.literals.map(v => ({ kind: 'value', name: pascal(v) || v, change, line: n.line })) });
+    } else if (n.kind === 'type') Object.assign(c, { csWord: 'struct' });
+    return c;
+  });
+  return { ...model, nodes };
 }
 
 // "Refresh()", "Count: int", "Load(string, int): Task", for the tooltips.
@@ -340,13 +379,18 @@ function drawEdge(a, b, edge, slots) {
   }
   const use = USE_KINDS.has(edge.kind);
   // reads, writes and runs-on look like uses, with a look of their own on top.
-  const g = svgEl('g', { class: `uml-edge ${use && edge.kind !== 'uses' ? 'uses ' : ''}${edge.kind}${edge.fresh ? ' fresh' : ''}`, 'data-from': edge.from, 'data-to': edge.to });
+  const g = svgEl('g', { class: `uml-edge ${use && edge.kind !== 'uses' ? 'uses ' : ''}${edge.kind}${edge.fresh ? ' fresh' : ''}${edge.bypass ? ' bypass' : ''}`, 'data-from': edge.from, 'data-to': edge.to });
   // The arrowhead is at the start, on the type that depends on the other:
   // the arrow points from what is used to what uses it (the markers turn
   // round there, see auto-start-reverse).
   g.appendChild(svgEl('path', { d, 'marker-start': `url(#uml-${use ? 'arrow' : 'triangle'}${edge.fresh ? '-fresh' : ''})` }));
   const words = { inherits: 'inherits from', implements: 'implements', uses: 'uses', reads: 'reads', writes: 'writes', 'runs-on': 'runs on' };
-  g.appendChild(svgEl('title', {}, `${edge.fromName} ${words[edge.kind]} ${edge.toName}${edge.fresh ? ' (new in this task)' : ''}`));
+  // An import from inside another feature, not through its index.ts: in C#
+  // terms, using another domain's internal class instead of its facade.
+  const skips = !edge.bypass ? '' : tsAsCs()
+    ? `\n⚠ Skips I${pascal(edge.bypass)}Facade: ${edge.toName} is internal to ${csNamespace(edge.bypass)}. Other domains should go through its facade.`
+    : `\n⚠ Imports from inside ${edge.bypass}/, not from ${edge.bypass}/index.ts (code outside a feature imports only from its index.ts).`;
+  g.appendChild(svgEl('title', {}, `${edge.fromName} ${words[edge.kind]} ${edge.toName}${edge.fresh ? ' (new in this task)' : ''}${skips}`));
   return g;
 }
 
@@ -1376,13 +1420,14 @@ function drawUml(container, model, { onOpen, onToggle, collapsed = new Set(), vi
     const words = { new: 'New', mod: 'Changed', del: 'Deleted' };
     const shown = changed.slice(0, 20);
     if (changed.length > 20) shown.push(`… and ${changed.length - 20} more`);
-    const roleText = b.composer ? '\nCreates and wires the types of its feature (point at it to see the wiring)' : b.facade ? '\nFacade: the API other domains use' : '';
+    const roleText = (b.composer ? '\nCreates and wires the types of its feature (point at it to see the wiring)' : b.facade ? '\nFacade: the API other domains use' : '')
+      + (n.tsName && n.tsName !== n.name ? `\nTypeScript: ${n.role === 'facade' ? `${n.tsName}/index.ts (its re-exports)` : n.role === 'composer' ? `${n.tsName}.ts (its DI module)` : n.kind === 'module' ? `the functions of ${n.tsName}.ts` : n.tsName}` : '');
     if (n.proxy) {
       g.appendChild(svgEl('title', {}, `${n.count} changed type${n.count === 1 ? '' : 's'}, collapsed\nClick to open`));
       world.appendChild(g);
       continue;
     }
-    g.appendChild(svgEl('title', {}, `${asCs ? '(pseudo C#) ' : ''}${KIND_WORDS[n.kind] || n.kind} ${n.namespace ? n.namespace + '.' : ''}${b.name}${roleText}\n${words[n.status]} in this task${shown.length ? `\n\n${shown.join('\n')}` : ''}\n\n${n.file}\nClick to open the diff`));
+    g.appendChild(svgEl('title', {}, `${asCs ? '(pseudo C#) ' : ''}${(asCs && n.csWord) || KIND_WORDS[n.kind] || n.kind} ${n.namespace ? n.namespace + '.' : ''}${b.name}${(asCs && n.csBase) || ''}${roleText}\n${words[n.status]} in this task${shown.length ? `\n\n${shown.join('\n')}` : ''}\n\n${n.file}\nClick to open the diff`));
     world.appendChild(g);
   }
   container.appendChild(svg);
@@ -1567,7 +1612,7 @@ function drawUml(container, model, { onOpen, onToggle, collapsed = new Set(), vi
 
 // The legend under the diagram. packages: some types are from a package;
 // ecs: it has a system's reads, writes or runs-on arrows.
-function umlLegend(packages = false, ecs = false) {
+function umlLegend(packages = false, ecs = false, bypass = false) {
   const legend = el('div', 'uml-legend');
   const item = (cls, text) => {
     const i = el('span', 'uml-legend-item');
@@ -1586,6 +1631,7 @@ function umlLegend(packages = false, ecs = false) {
     item('edge-runs-on', 'Runs on');
   }
   item('edge-fresh', 'New dependency');
+  if (bypass) item('edge-bypass', 'Skips a facade');
   item('role-composer', 'Composer');
   item('role-facade', 'Facade (API)');
   if (packages) item('package', 'From a package');
@@ -1909,6 +1955,8 @@ function umlPanel(fullModel, { files = [], comments = null, onFull = null, full 
   const panel = el('div', `uml-panel${full ? ' full' : ' wide'}`);
   let findings = [];   // the review peer's findings (setFindings), shown in the types' diffs
   const onOpen = (node, line) => {
+    // The diff and pseudo C# work on the type as read (not its C# view).
+    node = model.nodes.find(n => n.id === node.id) || node;
     if (api && files.some(f => f.path === node.file)) {
       openDetail(panel, api, model, node, line, { files, comments, follow, next: id => panel.nextUnreviewed?.(id), notes: n => findings.filter(f => f.node?.id === n.id || f.node?.name === n.name) });
     }
@@ -1940,7 +1988,7 @@ function umlPanel(fullModel, { files = [], comments = null, onFull = null, full 
     tools.appendChild(b);
     return b;
   };
-  panel.append(stage, tools, umlLegend(model.nodes.some(n => packageOf(n.file)), (model.edges || []).some(e => USE_KINDS.has(e.kind) && e.kind !== 'uses')));
+  panel.append(stage, tools, umlLegend(model.nodes.some(n => packageOf(n.file)), (model.edges || []).some(e => USE_KINDS.has(e.kind) && e.kind !== 'uses'), (model.edges || []).some(e => e.bypass)));
   let api = null;
   button('−', 'Zoom out', () => api?.zoom(1 / 1.25));
   button('+', 'Zoom in', () => api?.zoom(1.25));
@@ -1990,7 +2038,8 @@ function umlPanel(fullModel, { files = [], comments = null, onFull = null, full 
   // readable size without moving around; the chat scrolls past it.
   const draw = () => {
     if (api || !stage.isConnected || !stage.clientWidth) return false;
-    api = drawUml(stage, model, { onOpen, wheelZooms: full, collapsed, onToggle: toggle, view: keepView });
+    // TypeScript in the C# view: C# names and words (csView).
+    api = drawUml(stage, tsAsCs() ? csView(model) : model, { onOpen, wheelZooms: full, collapsed, onToggle: toggle, view: keepView });
     const kept = keepView;
     keepView = null;
     if (!full && !kept) {

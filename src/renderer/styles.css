@@ -850,6 +850,9 @@ details.change-file > summary:hover .review-tick { opacity: 1; }
 .uml-edges.focus .uml-edge:not(.lit) path { opacity: 0.15; }
 .uml-edges.focus .uml-edge.lit path { opacity: 1; }
 .uml-edge.lit path { stroke-width: 2.4; }
+/* An import that skips another feature's facade (its index.ts): red and dashed, and never faded away. */
+.uml-edges .uml-edge.bypass path { stroke: var(--err); stroke-width: 2; stroke-dasharray: 5 3; opacity: 0.95; }
+.uml-swatch.edge-bypass { border-top: 2px dashed var(--err); }
 .uml-marker-triangle { fill: var(--code-bg); stroke: var(--text-dim); stroke-width: 1.2; }
 .uml-marker-triangle-fresh { fill: var(--code-bg); stroke: var(--accent); stroke-width: 1.4; }
 .uml-marker-arrow { fill: none; stroke: var(--text-faint); stroke-width: 1.4; }
@@ -2763,6 +2766,7 @@ button.tickets-status.saving { opacity: 0.6; cursor: progress; }
    nothing fades in or out, so each change is drawn once. */
 .uml-svg.large .uml-node, .uml-svg.large .uml-edge path { transition: none !important; }
 .uml-edges:not(.flow) .uml-edge.lit path { opacity: 1; }
+.uml-edges:not(.flow) .uml-edge.bypass path { opacity: 0.8; }
 .uml-node.linked .uml-box { stroke: var(--accent); stroke-width: 2; }
 
 /* A class with the one interface it implements: the interface's strip on

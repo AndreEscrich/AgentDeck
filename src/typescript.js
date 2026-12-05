@@ -46,6 +46,8 @@ const scriptKind = file => (/x$/i.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind
 const GENERATED = /\.gen\.[cm]?tsx?$/i;
 // src/<feature>/index.ts: the feature's facade.
 const FACADE_FILE = /(^|[\\/])src[\\/][^\\/]+[\\/]index\.[cm]?tsx?$/i;
+// A file inside a feature folder: src/<feature>/….
+const FEATURE_FILE = /(^|[\\/])src[\\/][^\\/]+[\\/]/i;
 // src/<feature>/<feature>.di.ts: the feature's composer.
 const COMPOSER_FILE = /\.di\.[cm]?tsx?$/i;
 // The schema calls of the ECS and the kind of box each one makes.
@@ -249,7 +251,10 @@ function parseFile(text, file) {
           const text = typeText(s.type, sf);
           members.push(memberOf(s.type, { kind: 'note', name: `= ${text.length > 60 ? text.slice(0, 59) + '…' : text}`, type: '' }));
         }
-        add(s, { name: s.name.text, kind: 'type', outer, bases: bases.filter(Boolean), members });
+        // type Stage = 'idle' | 'claim': a C# enum (the diagram's C# view).
+        const literals = ts.isUnionTypeNode(s.type) && s.type.types.every(t => ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal))
+          ? s.type.types.map(t => t.literal.text) : null;
+        add(s, { name: s.name.text, kind: 'type', outer, bases: bases.filter(Boolean), members, literals });
       } else if (ts.isModuleDeclaration(s) && s.body && ts.isModuleBlock(s.body)) {
         visit(s.body.statements, s.name.getText(sf));
       } else if (ts.isFunctionDeclaration(s) && s.body) {
@@ -512,6 +517,7 @@ async function model(cwd, files) {
           members,
           bases: d.bases,
           outer: d.outer || null,
+          literals: d.literals || null,
         },
         decl: d,
         parsed,
@@ -540,7 +546,13 @@ async function model(cwd, files) {
       const facade = parsedOf(file)?.decls.find(d => d.role === 'facade');
       if (facade) return targetOf({ file, decl: facade });
     }
-    return targetOf(exportedDecl(file, imp.name === '*' ? tail : imp.name, parsedOf));
+    const t = targetOf(exportedDecl(file, imp.name === '*' ? tail : imp.name, parsedOf));
+    // Code outside a feature imports only from its index.ts (PROJECT.md):
+    // an import from inside another feature's folder skips its facade.
+    const rel = path.relative(cwd || '', file);
+    const other = featureOf(rel);
+    if (t && FEATURE_FILE.test(rel) && !FACADE_FILE.test(file) && other !== 'src' && other !== c.node.namespace) t.bypass = other;
+    return t;
   };
   const targetOf = hit => {
     if (!hit) return null;
@@ -567,7 +579,7 @@ async function model(cwd, files) {
         if (relevantIds.has(c.node.id)) ctx.uses++;
         contextInfo.set(t.id, ctx);
       }
-      edges.push({ from: c.node.id, to: t.id, kind: typeof kind === 'function' ? kind(t.kind) : kind, fresh, line });
+      edges.push({ from: c.node.id, to: t.id, kind: typeof kind === 'function' ? kind(t.kind) : kind, fresh, line, bypass: t.bypass || null });
     };
     for (const base of d.bases) {
       link(base, k => (k === 'interface' && d.kind === 'class' ? 'implements' : 'inherits'), c.added.has(d.line) && c.node.status !== 'new', d.line);
@@ -605,7 +617,7 @@ async function model(cwd, files) {
   kept = kept.filter(e => keep.has(e.from) && keep.has(e.to));
   return {
     nodes: nodes.filter(n => keep.has(n.id)),
-    edges: kept.map(({ from, to, kind, fresh, line }) => ({ from, to, kind, fresh, line })),
+    edges: kept.map(({ from, to, kind, fresh, line, bypass }) => ({ from, to, kind, fresh, line, bypass })),
     testsLeftOut,
   };
 }
