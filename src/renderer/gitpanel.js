@@ -2,9 +2,10 @@
 // the repository's header opens it under the header, above the agents
 // (which move down). It is laid out like TactileSVN:
 //
-// - The toolbar: Pull (with how many commits are new on the server), Push
-//   (commits the ticked files and sends them, or sends the commits not
-//   pushed yet) | Merge, Switch and Branch (merge a branch into this one,
+// - The toolbar: Pull (with how many commits are new on the server), Commit
+//   (commits the ticked files, on your computer), Push (opens the list of
+//   commits it would send and where, grouped: yours, then each
+//   merged branch's; Push there sends them) | Merge, Switch and Branch (merge a branch into this one,
 //   switch to one, make a new one; while a merge waits for its conflicts,
 //   Merge is Abort merge) | Revert (throw away the ticked files' changes) |
 //   Refresh, in the order TactileSVN has them. The server is
@@ -30,7 +31,7 @@
 // The commands run in the main process (src/gitpanel.js). Push and pull use
 // your own git setup (credential helper or SSH key); nothing force-pushes.
 // An SVN working copy gets the same section: src/svnpanel.js answers the
-// same calls (Push commits to the server, Pull is svn update, Branch copies
+// same calls (Commit sends to the server and there is no Push, Pull is svn update, Branch copies
 // the branch on the server), and a few words and the pace differ (get svn).
 
 const GIT_ICON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.4"/><circle cx="6" cy="18" r="2.4"/><circle cx="18" cy="12" r="2.4"/><path d="M6 8.4v7.2M15.6 12H12a6 6 0 0 1-6-6"/></svg>';
@@ -44,6 +45,7 @@ const GIT_TOOL_ICON = (() => {
     branch: svg('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="16" cy="9" r="2"/><path d="M6 7v10M16 11c0 3-4 3-8.5 6"/><path d="M19 17v6M16 20h6"/>'),
     revert: svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>'),
     merge: svg('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 7v10M6 7c0 4 6 5 10 5"/>'),
+    commit: svg('<circle cx="12" cy="12" r="3.5"/><path d="M3 12h5.5M15.5 12H21"/>'),
     abort: svg('<circle cx="12" cy="12" r="8.5"/><path d="M9 9l6 6M15 9l-6 6"/>'),
     fetch: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>'),
     push: svg('<path d="M12 21V9M7 14l5-5 5 5"/><path d="M4 7V4h16v3"/>'),
@@ -306,22 +308,24 @@ class GitSection {
           ? (st?.behind ? `Get the ${st.behind} new revision${st.behind === 1 ? '' : 's'} from the server (svn update)` : 'Get new revisions from the server (svn update)')
           : st?.behind ? `Get the ${st.behind} new commit${st.behind === 1 ? '' : 's'} from ${st.upstream}` : 'Get new commits from the server',
       }),
-      // Push commits the ticked files (with the message under the list) and
-      // sends them; with nothing ticked it sends the commits not pushed yet.
-      this.tool('push', 'Push', () => {
-        if (ticked) return this.message.value.trim() ? this.commit() : this.message.focus();
-        this.push();
-      }, {
-        badge: ticked || st?.ahead || 0,
-        hot: !!ticked || !!st?.ahead || !!(st && !st.upstream && st.head),
-        disabled: !ticked && !!st?.upstream && !st?.ahead,
-        title: this.svn
-          ? (ticked ? (this.message.value.trim() ? `Commit the ${ticked} ticked file${ticked === 1 ? '' : 's'} to the server` : `Write the message under the list, then Push commits the ${ticked} ticked file${ticked === 1 ? '' : 's'} to the server`) : 'Nothing to commit: tick files and write a message, then Push commits them to the server (SVN has no local commits)')
-          : ticked
-          ? (this.message.value.trim() ? `Commit the ${ticked} ticked file${ticked === 1 ? '' : 's'} and push` : `Write the message under the list, then Push commits the ${ticked} ticked file${ticked === 1 ? '' : 's'} and sends them`)
-          : st?.upstream ? (st.ahead ? `Send your ${st.ahead} commit${st.ahead === 1 ? '' : 's'} to ${st.upstream}` : 'Nothing to push: tick files to commit and push them')
-          : 'Send this branch to the server (origin)',
+      // Commit records the ticked files (with the message under the list):
+      // on your computer for git, on the server for SVN (no local commits).
+      this.tool('commit', 'Commit', () => (this.message.value.trim() ? this.commit() : this.message.focus()), {
+        badge: ticked, hot: !!ticked, disabled: !ticked,
+        title: !ticked ? 'Nothing to commit: tick changed files and write a message'
+          : !this.message.value.trim() ? `Write the message under the list, then Commit the ${ticked} ticked file${ticked === 1 ? '' : 's'}`
+          : this.svn ? `Commit the ${ticked} ticked file${ticked === 1 ? '' : 's'} to the server`
+          : `Commit the ${ticked} ticked file${ticked === 1 ? '' : 's'} on your computer (Push sends them)`,
       }),
+      // Push opens the list of commits it would send, and where; SVN has no
+      // Push (its Commit sends at once).
+      ...(this.svn ? [] : [this.tool('push', 'Push', b => this.pushView(b), {
+        badge: st?.own || st?.ahead || 0,
+        hot: !!st?.ahead || !!(st && !st.upstream && st.head),
+        disabled: !!st?.upstream && !st?.ahead,
+        title: st?.upstream ? (st.ahead ? `See ${this.aheadText()}, then send them to ${st.upstream}` : 'Nothing to push: the server has all your commits')
+          : 'Send this branch to the server (origin)',
+      })]),
       // Laid out as TactileSVN's: Update and Commit | Merge, Switch, Branch
       // | Revert | Sync (here Pull and Push | … | Refresh).
       sep(),
@@ -344,12 +348,87 @@ class GitSection {
     this.toolbar.append(right);
   }
 
-  push() {
+  // The commits to push in words: your own, then what merges brought in
+  // ("your 1 commit, with the 46 commits it merged from main").
+  aheadText() {
     const st = this.status;
-    const what = st?.upstream ? `${st.ahead} commit${st.ahead === 1 ? '' : 's'} to ${st.upstream}` : `the branch ${st?.branch} to origin`;
-    if (st?.upstream && !st.ahead) { this.error = 'Nothing to push: the server has all your commits.'; this.render(); return; }
-    if (!confirm(`Push ${what}?`)) return;
-    this.run('Push', 'Pushing…', () => window.deck.git.push(this.cwd));
+    const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+    if (!st?.own) return `your ${n(st?.ahead || 0, 'commit')}`;
+    const merged = st.merged.map(m => `${n(m.count, 'commit')} from ${m.from}`).join(' and ');
+    return `your ${n(st.own, 'commit')}${merged ? `, with the ${merged} ${st.own === 1 ? 'it' : 'they'} merged in` : ''}`;
+  }
+
+  // The Push view, under the Push button: where the commits go (the server
+  // branch), then every commit that goes: your own, then each merged
+  // branch's (saying when the server already has them), and Push / Cancel.
+  // A click on a commit shows its diff in Diff.
+  async pushView(anchor) {
+    document.querySelector('.git-menu')?.remove();
+    const view = el('div', 'git-menu git-push-view');
+    const body = el('div', 'git-push-body');
+    body.append(el('div', 'git-note', 'Reading the commits to push…'));
+    view.append(body);
+    document.body.append(view);
+    const r = anchor.getBoundingClientRect();
+    view.style.left = `${Math.max(8, Math.min(r.left, innerWidth - 500))}px`;
+    view.style.top = `${r.bottom + 6}px`;
+    const close = () => { view.remove(); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', esc, true); };
+    const away = e => { if (!view.contains(e.target)) close(); };
+    const esc = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+    document.addEventListener('pointerdown', away, true);
+    document.addEventListener('keydown', esc, true);
+    const out = await window.deck.git.outgoing(this.cwd);
+    if (!view.isConnected) return;
+    body.replaceChildren();
+    if (out?.error) { body.append(el('div', 'git-note', out.error)); return; }
+    const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+    const total = out.own.length + out.merged.reduce((s, m) => s + m.commits.length, 0);
+    // Where to.
+    const to = el('div', 'git-push-to');
+    to.append(el('span', null, 'Push to'), el('span', 'git-push-target', `${out.remote}/${out.target}`));
+    if (out.newBranch) to.append(el('span', 'git-menu-tag', 'new on the server'));
+    body.append(to);
+    if (out.behind) body.append(el('div', 'git-warn', `The server has ${n(out.behind, 'new commit')} on ${out.target} that you do not have: the push will be refused. Pull first.`));
+    const row = c => {
+      const item = el('button', 'git-push-commit' + (c.merge ? ' merge' : ''));
+      item.type = 'button';
+      item.append(el('span', 'git-push-hash', c.short), el('span', 'git-push-subject', c.subject), el('span', 'git-meta', `${c.author} · ${c.when.replace(/ ago$/, '')}`));
+      item.title = `${c.subject}\n${c.hash}\n${c.author}, ${c.when}\nClick: show its changes in Diff`;
+      item.onclick = () => { this.preview = { commit: c.hash }; this.render(); };
+      return item;
+    };
+    const group = (title, note, commits, cap = 40) => {
+      const g = el('div', 'git-push-group');
+      const head = el('div', 'git-menu-group');
+      head.append(el('span', null, title));
+      if (note) head.append(el('span', 'git-push-note', note));
+      g.append(head);
+      for (const c of commits.slice(0, cap)) g.append(row(c));
+      if (commits.length > cap) {
+        const more = el('button', 'git-push-more', `Show ${commits.length - cap} more`);
+        more.type = 'button';
+        more.onclick = () => { more.remove(); for (const c of commits.slice(cap)) g.append(row(c)); };
+        g.append(more);
+      }
+      return g;
+    };
+    if (out.own.length) body.append(group(`Your commits · ${out.own.length}`, '', out.own));
+    for (const m of out.merged) {
+      const all = m.onServer === m.commits.length;
+      body.append(group(`From ${m.from}, merged in · ${m.commits.length}`,
+        all ? `already on the server in ${m.from}: they only join ${out.target}` : m.onServer ? `${m.onServer} already on the server` : 'new to the server', m.commits, 15));
+    }
+    if (!total) body.append(el('div', 'git-note', out.newBranch ? `No new commits: this only makes ${out.target} on the server, at your current commit.` : 'Nothing to push: the server has all your commits.'));
+    // Push / Cancel.
+    const foot = el('div', 'git-push-foot');
+    const go = this.button(total ? `Push ${n(total, 'commit')}` : out.newBranch ? 'Make the branch' : 'Push', 'primary', () => {
+      close();
+      this.run(`Push to ${out.remote}/${out.target}`, 'Pushing…', () => window.deck.git.push(this.cwd));
+    }, `Send to ${out.remote}/${out.target}`);
+    go.disabled = !!this.busy || (!total && !out.newBranch);
+    foot.append(this.button('Cancel', '', close), go);
+    view.append(foot);
+    go.focus();
   }
 
   // ---------- the status bar ----------
@@ -369,7 +448,12 @@ class GitSection {
     bar.append(repo, el('span', 'git-sb-sep'), branch);
     if (st.head) bar.append(el('span', 'git-sb-head', st.head));
     bar.append(changes);
-    if (st.ahead || st.behind) bar.append(el('span', 'git-sb-sync', `${st.ahead ? '↑' + st.ahead : ''}${st.ahead && st.behind ? ' ' : ''}${st.behind ? '↓' + st.behind : ''}`));
+    if (st.ahead || st.behind) {
+      const up = st.own ? `↑${st.own}${st.merged.map(m => ` +${m.count} from ${m.from}`).join('')}` : st.ahead ? '↑' + st.ahead : '';
+      const sync = el('span', 'git-sb-sync', `${up}${up && st.behind ? ' ' : ''}${st.behind ? '↓' + st.behind : ''}`);
+      sync.title = [st.ahead && `To push: ${this.aheadText()}`, st.behind && `To pull: ${st.behind} new commit${st.behind === 1 ? '' : 's'} from ${st.upstream}`].filter(Boolean).join('\n');
+      bar.append(sync);
+    }
     // When the server was last asked (the counts to pull are as of then).
     const ago = this.fetchedAt ? Math.max(0, Math.round((Date.now() - this.fetchedAt) / 1000)) : null;
     const when = ago == null ? '' : ago < 5 ? 'just now' : ago < 60 ? `${ago} seconds ago` : `${Math.round(ago / 60)} min ago`;
@@ -456,8 +540,8 @@ class GitSection {
     const merging = this.status.merging;
     if (merging) {
       this.fileList.append(el('div', 'git-warn', conflicts.length
-        ? `Merging ${merging.from}: ${conflicts.length} file${conflicts.length === 1 ? ' has' : 's have'} a conflict (!). Fix ${conflicts.length === 1 ? 'it' : 'them'} (or ask an agent to), tick every file, then Push finishes the merge. Abort merge goes back to before it.`
-        : `Merging ${merging.from}: no conflicts left. Tick the files and Push to finish the merge.`));
+        ? `Merging ${merging.from}: ${conflicts.length} file${conflicts.length === 1 ? ' has' : 's have'} a conflict (!). Fix ${conflicts.length === 1 ? 'it' : 'them'} (or ask an agent to), tick every file, then Commit finishes the merge. Abort merge goes back to before it.`
+        : `Merging ${merging.from}: no conflicts left. Tick the files and Commit to finish the merge.`));
       // git's own message for the merge commit, until you write another.
       if (!this.message.value.trim() && merging.message) { this.message.value = merging.message; this.renderToolbar(); }
     } else if (conflicts.length) this.fileList.append(el('div', 'git-warn', `${conflicts.length} file${conflicts.length === 1 ? ' has' : 's have'} a merge conflict. Fix ${conflicts.length === 1 ? 'it' : 'them'} (or ask an agent to), then tick and commit.`));
@@ -580,7 +664,7 @@ class GitSection {
   renderCommitButton() {
     if (!this.commitBtn) return;
     const n = this.tickedPaths().length;
-    this.commitBtn.textContent = this.svn ? `Commit ${n} file${n === 1 ? '' : 's'}` : `Commit & push ${n} file${n === 1 ? '' : 's'}`;
+    this.commitBtn.textContent = `Commit ${n} file${n === 1 ? '' : 's'}`;
     this.commitBtn.disabled = !!this.busy || !n || !this.message.value.trim();
   }
 
@@ -600,10 +684,9 @@ class GitSection {
     const files = this.tickedPaths();
     const msg = this.message.value.trim();
     if (!files.length || !msg || this.busy) return;
-    // Commit always pushes too (commitAndPush in src/gitpanel.js); when the
-    // push fails, the commit stays here and the error says what to do.
-    this.run(`Commit ${files.length} file${files.length === 1 ? '' : 's'}${this.svn ? '' : ' and push'}`, this.svn ? 'Committing…' : 'Committing and pushing…', () => window.deck.git.commit(this.cwd, files, msg, true), r => {
-      if (r?.error && /^Committed on your computer/.test(r.error)) { this.message.value = ''; this.ticked = null; }
+    // Git commits on your computer only (Push sends it); SVN's commit goes
+    // to the server.
+    this.run(`Commit ${files.length} file${files.length === 1 ? '' : 's'}`, 'Committing…', () => window.deck.git.commit(this.cwd, files, msg, false), r => {
       if (!r?.error) { this.message.value = ''; this.ticked = null; window.uiSound?.('success'); }
     });
   }
@@ -741,8 +824,8 @@ class GitSection {
       if (merge) {
         const into = this.status?.branch || 'this branch';
         if (!confirm(this.svn
-          ? `Merge ${name} into ${into}?\n\nSVN brings its changes into this folder (nothing is sent yet; the folder must have no changes). Check them, fix any conflicts, then Push commits the merge, or Abort merge.`
-          : `Merge ${name} into ${into}?\n\nWith no conflicts git makes the merge commit at once (Push sends it). With conflicts it stops: fix them, then Push, or Abort merge.`)) return;
+          ? `Merge ${name} into ${into}?\n\nSVN brings its changes into this folder (nothing is sent yet; the folder must have no changes). Check them, fix any conflicts, then Commit sends the merge, or Abort merge.`
+          : `Merge ${name} into ${into}?\n\nWith no conflicts git makes the merge commit at once (Push sends it). With conflicts it stops: fix them, then Commit (and Push), or Abort merge.`)) return;
         this.run(`Merge ${name} into ${into}`, `Merging ${name}…`, () => window.deck.git.merge(this.cwd, name));
         return;
       }

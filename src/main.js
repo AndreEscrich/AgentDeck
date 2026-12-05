@@ -804,6 +804,7 @@ app.whenReady().then(() => {
     ipcMain.handle('git:push', wrap(cwd => gp(cwd).push(cwd)));
     ipcMain.handle('git:fetch', wrap(cwd => gp(cwd).fetch(cwd)));
     ipcMain.handle('git:branches', wrap(cwd => gp(cwd).branches(cwd)));
+    ipcMain.handle('git:outgoing', wrap(cwd => gp(cwd).outgoing(cwd)));
     ipcMain.handle('git:switch', wrap((cwd, name, create) => gp(cwd).switchTo(cwd, name, create)));
     ipcMain.handle('git:log', wrap((cwd, opts) => gp(cwd).log(cwd, { all: !!opts?.all })));
     ipcMain.handle('git:show', wrap((cwd, hash) => gp(cwd).show(cwd, hash)));

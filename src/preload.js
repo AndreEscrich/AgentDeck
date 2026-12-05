@@ -43,6 +43,7 @@ contextBridge.exposeInMainWorld('deck', {
     push: cwd => ipcRenderer.invoke('git:push', cwd),
     fetch: cwd => ipcRenderer.invoke('git:fetch', cwd),
     branches: cwd => ipcRenderer.invoke('git:branches', cwd),
+    outgoing: cwd => ipcRenderer.invoke('git:outgoing', cwd),
     switchTo: (cwd, name, create) => ipcRenderer.invoke('git:switch', cwd, name, create),
     log: (cwd, opts) => ipcRenderer.invoke('git:log', cwd, opts),
     show: (cwd, hash) => ipcRenderer.invoke('git:show', cwd, hash),

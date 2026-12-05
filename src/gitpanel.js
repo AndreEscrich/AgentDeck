@@ -120,6 +120,27 @@ async function status(cwd) {
       res.files.push({ path: line.slice(2), kind: 'new', untracked: true, staged: false, unstaged: true });
     }
   }
+  // Of the commits to push, which are this branch's own (its first-parent
+  // line, merge commits included) and which came in with a merge of another
+  // branch (main's commits after merging main): those are counted apart, by
+  // the branch they came from, as most are already on the server.
+  if (res.ahead && res.upstream) {
+    const own = await git(root, ['log', '--first-parent', '--format=%P%x09%s', '@{u}..HEAD'], { ok: [0, 128] }).catch(() => '');
+    const lines = own.split('\n').filter(Boolean);
+    if (lines.length && lines.length < res.ahead) {
+      res.own = lines.length;
+      res.merged = [];
+      for (const l of lines) {
+        const [parents, subject = ''] = l.split('\t');
+        const p = parents.split(' ');
+        if (p.length < 2) continue;
+        const n = +(await git(root, ['rev-list', '--count', `${p[0]}..${p[1]}`, '--not', '@{u}'], { ok: [0, 128] }).catch(() => '0')).trim() || 0;
+        const from = ((/^Merge (?:remote-tracking )?branch '([^']+)'/.exec(subject) || [])[1] || 'another branch').replace(/^origin\//, '');
+        const had = res.merged.find(m => m.from === from);
+        if (had) had.count += n; else if (n) res.merged.push({ from, count: n });
+      }
+    }
+  }
   // A merge that stopped for conflicts (or was not committed yet): which
   // branch, and the message git prepared for its commit.
   const mergeHead = (await git(root, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { ok: [0, 1] })).trim();
@@ -242,6 +263,43 @@ async function push(cwd) {
   if ((await git(root, ['config', '--get', `remote.${remote}.mirror`], { ok: [0, 1] })).trim() === 'true') throw new Error(`Refused: ${remote} is set up as a mirror, where a push can remove branches on the server. Push from a terminal if you mean it.`);
   await git(root, ['push', ...(st.upstream ? [] : ['-u']), remote, `HEAD:refs/heads/${target}`], { timeout: 180000 });
   return status(root);
+}
+
+// What Push would send, for the Push view: { remote, target (the server
+// branch), newBranch (it is not on the server yet), behind, own, merged }.
+// own: this branch's own commits (its first-parent line, merge commits
+// included), newest first; merged: [{ from, commits, onServer }] per branch a
+// merge brought in, with how many of those commits the server already has
+// (on another branch: pushing only adds them to this one). A commit is
+// { hash, short, author, when, subject, merge }.
+async function outgoing(cwd) {
+  const root = await rootOf(cwd);
+  const st = await status(root);
+  if (!st.branch || st.branch === '(detached)') throw new Error('Not on a branch: switch to one to push.');
+  const [remote, ...rest] = st.upstream ? st.upstream.split('/') : ['origin', st.branch];
+  const target = st.upstream ? rest.join('/') : st.branch;
+  // Without an upstream, what no server branch has yet.
+  const base = st.upstream ? ['@{u}..HEAD'] : ['HEAD', '--not', '--remotes'];
+  const fmt = '--format=%H%x09%h%x09%an%x09%ar%x09%P%x09%s';
+  const parse = out => out.split('\n').filter(Boolean).map(l => {
+    const [hash, short, author, when, parents, ...s] = l.split('\t');
+    return { hash, short, author, when, parents: parents.split(' '), subject: s.join('\t'), merge: parents.includes(' ') };
+  });
+  const own = parse(await git(root, ['log', '--first-parent', fmt, ...base]));
+  const merged = [];
+  const not = st.upstream ? ['@{u}'] : ['--remotes'];
+  for (const c of own.filter(x => x.merge)) {
+    for (const p of c.parents.slice(1)) {
+      const commits = parse(await git(root, ['log', fmt, `${c.parents[0]}..${p}`, '--not', ...not], { timeout: 30000 }));
+      if (!commits.length) continue;
+      const onServer = commits.length - +(await git(root, ['rev-list', '--count', `${c.parents[0]}..${p}`, '--not', ...not, '--remotes'])).trim();
+      const from = ((/^Merge (?:remote-tracking )?branch '([^']+)'/.exec(c.subject) || [])[1] || 'another branch').replace(/^origin\//, '');
+      const had = merged.find(m => m.from === from);
+      if (had) { had.commits.push(...commits.filter(x => !had.commits.some(y => y.hash === x.hash))); had.onServer += onServer; } else merged.push({ from, commits, onServer });
+    }
+  }
+  for (const c of [...own, ...merged.flatMap(m => m.commits)]) delete c.parents;
+  return { remote, target, newBranch: !st.upstream, behind: st.behind, own, merged };
 }
 
 async function fetch(cwd) {
@@ -438,6 +496,6 @@ async function discard(cwd, files) {
 }
 
 module.exports = {
-  status, diff, branches, log, show, resolve,
+  status, diff, branches, log, show, resolve, outgoing,
   commit: traced(commit), commitAndPush: traced(commitAndPush), pull: traced(pull), push: traced(push), fetch: traced(fetch), switchTo: traced(switchTo), discard: traced(discard), merge: traced(merge), abortMerge: traced(abortMerge),
 };
