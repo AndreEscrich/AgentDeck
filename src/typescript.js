@@ -46,8 +46,18 @@ const scriptKind = file => (/x$/i.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind
 const GENERATED = /\.gen\.[cm]?tsx?$/i;
 // src/<feature>/index.ts: the feature's facade.
 const FACADE_FILE = /(^|[\\/])src[\\/][^\\/]+[\\/]index\.[cm]?tsx?$/i;
-// A file inside a feature folder: src/<feature>/….
-const FEATURE_FILE = /(^|[\\/])src[\\/][^\\/]+[\\/]/i;
+// What a file belongs to for the facade rule (rel: from the project's top):
+// a game feature, src/<feature>/… (facade: its index.ts), or a package,
+// packages/<name>/… (one unit: its folders use each other freely; facade:
+// its src/index.ts). Code right in src (main.ts) is the game's own; other
+// files belong to no unit. { key, name, facade } or null.
+function unitOf(rel) {
+  const p = String(rel).split(/[\\/]/).filter(Boolean);
+  if (p[0] === 'src' && p.length > 2) return { key: `src/${p[1]}`, name: p[1], facade: new RegExp(`^src/${p[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/index\\.[cm]?tsx?$`, 'i') };
+  if (p[0] === 'src') return { key: 'src', name: 'src', facade: null };
+  if (p[0] === 'packages' && p.length > 2) return { key: `packages/${p[1]}`, name: p[1], facade: new RegExp(`^packages/${p[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/src/index\\.[cm]?tsx?$`, 'i') };
+  return null;
+}
 // src/<feature>/<feature>.di.ts: the feature's composer.
 const COMPOSER_FILE = /\.di\.[cm]?tsx?$/i;
 // The schema calls of the ECS and the kind of box each one makes.
@@ -547,11 +557,13 @@ async function model(cwd, files) {
       if (facade) return targetOf({ file, decl: facade });
     }
     const t = targetOf(exportedDecl(file, imp.name === '*' ? tail : imp.name, parsedOf));
-    // Code outside a feature imports only from its index.ts (PROJECT.md):
-    // an import from inside another feature's folder skips its facade.
-    const rel = path.relative(cwd || '', file);
-    const other = featureOf(rel);
-    if (t && FEATURE_FILE.test(rel) && !FACADE_FILE.test(file) && other !== 'src' && other !== c.node.namespace) t.bypass = other;
+    // Code outside a feature (or package) imports only from its index.ts
+    // (PROJECT.md): an import from inside another one's folders skips its
+    // facade. Imports inside one feature or package are its own business.
+    const rel = path.relative(cwd || '', file).split(path.sep).join('/');
+    const to = unitOf(rel);
+    const from = unitOf(path.relative(cwd || '', c.abs).split(path.sep).join('/'));
+    if (t && to?.facade && from && to.key !== from.key && !to.facade.test(rel)) t.bypass = to.name;
     return t;
   };
   const targetOf = hit => {
