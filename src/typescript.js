@@ -70,6 +70,8 @@ function featureOf(rel) {
   const name = parts[parts.length - 1] || '';
   const schema = /^(.+)\.schema\.[cm]?tsx?$/i.exec(name);
   if (schema && parts[parts.length - 2] === 'schema') return schema[1];
+  // A package (packages/<name>/…) is one namespace, its folders cards in it.
+  if (parts[0] === 'packages' && parts.length > 2) return parts[1];
   const src = parts.lastIndexOf('src');
   if (src >= 0) return parts.length > src + 2 ? parts[src + 1] : 'src';
   return parts.slice(0, -1).filter(p => p !== '.').join('.');
@@ -311,6 +313,21 @@ function parseFile(text, file) {
   }
   // <feature>.di.ts: its functions and constants wire the feature's services.
   if (COMPOSER_FILE.test(file) && module) module.role = 'composer';
+  // A port of a C# SystemComposer: an exported createPurchasingSystem(options)
+  // that builds the internals and returns the PurchasingSystem interface.
+  // Its file is the composer, and that interface (what the others get) the
+  // facade.
+  const factory = module && module.exported && module.members.find(m => m.kind === 'method' && /^create[A-Z]\w*System$/.test(m.name) && m.type === m.name.slice(6));
+  if (factory) {
+    module.role = 'composer';
+    module.factory = factory.name;
+    const api = decls.find(d => d.name === factory.type && (d.kind === 'interface' || d.kind === 'type'));
+    if (api && !api.role) api.role = 'facade';
+    // What its options take (the composer's constructor parameters): a
+    // factory of one of those is for the game to pass in, not a way round.
+    const options = decls.find(d => d.name === `${factory.type}Options`);
+    module.optionTypes = new Set((options?.members || []).flatMap(m => String(m.type).match(/[A-Za-z_$][\w$]*/g) || []));
+  }
   // A system's file with helpers of its own (nothing else exports them):
   // they are part of the system, in its box.
   const system = decls.find(d => d.kind === 'system');
@@ -528,6 +545,7 @@ async function model(cwd, files) {
           bases: d.bases,
           outer: d.outer || null,
           literals: d.literals || null,
+          factory: d.factory || null,
         },
         decl: d,
         parsed,
@@ -609,6 +627,30 @@ async function model(cwd, files) {
       // A use is new when it is only on lines the diff added.
       const fresh = c.node.status === 'mod' && [...lines].every(l => c.added.has(l));
       link(word, accessOf(word) || 'uses', fresh, Math.min(...lines));
+    }
+  }
+  // A unit with a composer factory (createPurchasingSystem): the other
+  // create… factories its index.ts exports let any code build its internals
+  // without the composer (C# would keep them internal). Their boxes get
+  // leaks: [{ name, index (the index.ts), composer (its node id) }].
+  for (const c of changed) {
+    if (!c.decl.factory) continue;
+    const rel = path.relative(cwd || '', c.abs).split(path.sep).join('/');
+    const unit = unitOf(rel);
+    if (!unit?.facade) continue;
+    const base = unit.key.startsWith('packages/') ? `${unit.key}/src` : unit.key;
+    const index = ['index.ts', 'index.tsx', 'index.mts'].map(n => path.resolve(cwd || '', base, n)).find(f => byFile.has(f) || fs.existsSync(f));
+    const parsed = index && parsedOf(index);
+    if (!parsed) continue;
+    for (const e of parsed.exportsFrom) {
+      if (e.all || !/^create[A-Z]/.test(e.as) || e.as === c.decl.factory) continue;
+      const file = resolveImport(e.spec, index);
+      const hit = file && exportedDecl(file, e.name, parsedOf);
+      const node = hit && nodeOfDecl.get(hit.decl);
+      if (!node) continue;
+      const made = hit.decl.members.find(m => m.name === e.name)?.type || '';
+      if ((made.match(/[A-Za-z_$][\w$]*/g) || []).some(w => c.decl.optionTypes?.has(w))) continue;
+      (node.leaks = node.leaks || []).push({ name: e.as, index: path.relative(cwd || '', index).split(path.sep).join('/'), composer: c.node.id });
     }
   }
   // Declarations outside the changes: only the most used ones get a (faded) box.

@@ -830,6 +830,9 @@ details.change-file > summary:hover .review-tick { opacity: 1; }
 .uml-node.facade .uml-box { stroke: var(--accent); stroke-width: 2; }
 .uml-api-tag { fill: var(--accent); }
 .uml-api-text { font: 700 10px var(--font); fill: var(--accent-text); text-anchor: middle; letter-spacing: 0.04em; }
+.uml-leak-tag { fill: color-mix(in srgb, var(--err) 85%, black); }
+.uml-leak-text { font: 700 10px var(--font); fill: #fff; text-anchor: middle; letter-spacing: 0.04em; }
+.uml-swatch.leak { background: color-mix(in srgb, var(--err) 85%, black); border-radius: 8px; }
 .uml-edges .uml-edge.api-call path { stroke-width: 2.2; opacity: 1; }
 .uml-swatch.role-composer { background: rgba(233, 162, 59, 0.12); border: 1px dashed var(--accent); }
 .uml-swatch.role-facade { background: transparent; border: 2px solid var(--accent); }

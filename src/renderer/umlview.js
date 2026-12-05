@@ -118,7 +118,9 @@ function csMember(m) {
 // (PROJECT.md: a feature folder is a namespace, its index.ts the facade, its
 // <feature>.di.ts the SystemComposer). Worked out here, no model:
 // - feature board → namespace Board (src itself → Game);
-// - board/index.ts → IBoardFacade, board.di.ts → BoardSystemComposer;
+// - board/index.ts → IBoardFacade, board.di.ts → BoardSystemComposer; a
+//   package's createPurchasingSystem() → PurchasingSystemComposer and the
+//   PurchasingSystem interface it returns → IPurchasingFacade;
 // - a file's functions and constants (board-map.ts) → static class BoardMap;
 // - ECS: a system → class BoardDropSystem : ISystem, a component → struct :
 //   IComponent, a resource → a singleton class, an event → struct : IEvent,
@@ -1415,19 +1417,29 @@ function drawUml(container, model, { onOpen, onToggle, collapsed = new Set(), vi
       g.appendChild(svgEl('rect', { class: 'uml-api-tag', x: b.w - 34, y: -9, width: 30, height: 16, rx: 8 }));
       g.appendChild(svgEl('text', { class: 'uml-api-text', x: b.w - 19, y: 3 }, 'API'));
     }
+    // Exported past its composer (typescript.js: leaks): the package's
+    // index.ts exports a factory of it, so any code can build it without
+    // the composer; in C# it would be internal.
+    let leakText = '';
+    if (n.leaks?.length && !n.proxy) {
+      g.appendChild(svgEl('rect', { class: 'uml-leak-tag', x: 4, y: -9, width: 44, height: 16, rx: 8 }));
+      g.appendChild(svgEl('text', { class: 'uml-leak-text', x: 26, y: 3 }, 'public'));
+      const composer = boxes.get(n.leaks[0].composer)?.name || 'its composer';
+      leakText = `\n⚠ ${n.leaks.map(l => `${l.name}()`).join(', ')} ${n.leaks.length === 1 ? 'is' : 'are'} exported from ${n.leaks[0].index}: any code can build this without ${composer}. In C# it would be internal to the package; export only what the composer's facade hands out.`;
+    }
     const asCs = isTsFile(n.file) && tsAsCs();
     const changed = n.members.filter(m => m.change).map(m => `${CHANGE_SIGN[m.change]} ${memberLabel(asCs ? csMember(m) : m)}`);
     const words = { new: 'New', mod: 'Changed', del: 'Deleted' };
     const shown = changed.slice(0, 20);
     if (changed.length > 20) shown.push(`… and ${changed.length - 20} more`);
     const roleText = (b.composer ? '\nCreates and wires the types of its feature (point at it to see the wiring)' : b.facade ? '\nFacade: the API other domains use' : '')
-      + (n.tsName && n.tsName !== n.name ? `\nTypeScript: ${n.role === 'facade' ? `${n.tsName}/index.ts (its re-exports)` : n.role === 'composer' ? `${n.tsName}.ts (its DI module)` : n.kind === 'module' ? `the functions of ${n.tsName}.ts` : n.tsName}` : '');
+      + (n.tsName && n.tsName !== n.name ? `\nTypeScript: ${n.role === 'facade' ? (n.kind === 'module' ? `${n.tsName}/index.ts (its re-exports)` : `interface ${n.tsName}, what the composer's factory returns`) : n.role === 'composer' ? (n.factory ? `${n.factory}() in ${n.tsName}.ts: it builds the package's internals and returns its facade` : `${n.tsName}.ts (its DI module)`) : n.kind === 'module' ? `the functions of ${n.tsName}.ts` : n.tsName}` : '');
     if (n.proxy) {
       g.appendChild(svgEl('title', {}, `${n.count} changed type${n.count === 1 ? '' : 's'}, collapsed\nClick to open`));
       world.appendChild(g);
       continue;
     }
-    g.appendChild(svgEl('title', {}, `${asCs ? '(pseudo C#) ' : ''}${(asCs && n.csWord) || KIND_WORDS[n.kind] || n.kind} ${n.namespace ? n.namespace + '.' : ''}${b.name}${(asCs && n.csBase) || ''}${roleText}\n${words[n.status]} in this task${shown.length ? `\n\n${shown.join('\n')}` : ''}\n\n${n.file}\nClick to open the diff`));
+    g.appendChild(svgEl('title', {}, `${asCs ? '(pseudo C#) ' : ''}${(asCs && n.csWord) || KIND_WORDS[n.kind] || n.kind} ${n.namespace ? n.namespace + '.' : ''}${b.name}${(asCs && n.csBase) || ''}${roleText}${leakText}\n${words[n.status]} in this task${shown.length ? `\n\n${shown.join('\n')}` : ''}\n\n${n.file}\nClick to open the diff`));
     world.appendChild(g);
   }
   container.appendChild(svg);
@@ -1612,7 +1624,7 @@ function drawUml(container, model, { onOpen, onToggle, collapsed = new Set(), vi
 
 // The legend under the diagram. packages: some types are from a package;
 // ecs: it has a system's reads, writes or runs-on arrows.
-function umlLegend(packages = false, ecs = false, bypass = false) {
+function umlLegend(packages = false, ecs = false, bypass = false, leaks = false) {
   const legend = el('div', 'uml-legend');
   const item = (cls, text) => {
     const i = el('span', 'uml-legend-item');
@@ -1632,6 +1644,7 @@ function umlLegend(packages = false, ecs = false, bypass = false) {
   }
   item('edge-fresh', 'New dependency');
   if (bypass) item('edge-bypass', 'Skips a facade');
+  if (leaks) item('leak', 'Public past its composer');
   item('role-composer', 'Composer');
   item('role-facade', 'Facade (API)');
   if (packages) item('package', 'From a package');
@@ -1988,7 +2001,7 @@ function umlPanel(fullModel, { files = [], comments = null, onFull = null, full 
     tools.appendChild(b);
     return b;
   };
-  panel.append(stage, tools, umlLegend(model.nodes.some(n => packageOf(n.file)), (model.edges || []).some(e => USE_KINDS.has(e.kind) && e.kind !== 'uses'), (model.edges || []).some(e => e.bypass)));
+  panel.append(stage, tools, umlLegend(model.nodes.some(n => packageOf(n.file)), (model.edges || []).some(e => USE_KINDS.has(e.kind) && e.kind !== 'uses'), (model.edges || []).some(e => e.bypass), model.nodes.some(n => n.leaks?.length)));
   let api = null;
   button('−', 'Zoom out', () => api?.zoom(1 / 1.25));
   button('+', 'Zoom in', () => api?.zoom(1.25));
