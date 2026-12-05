@@ -11,7 +11,9 @@
 // message also names each file's path, so the agent can work with the file
 // itself. Excel files (xlsx, xlsm) go as their sheets in CSV text, read by
 // the app (src/spreadsheet.js), between <spreadsheet> tags that the chat
-// does not show (see stripAttachedData in render.js).
+// does not show (see stripAttachedData in render.js). JSON files go as their
+// text the same way, between <json-file> tags, with what they hold (an
+// object's keys, an array's length) and whether they parse.
 //
 // Each view (the Hub, every agent, every saved session) has its own list,
 // like the text in the message box.
@@ -26,6 +28,11 @@ const VIDEO_FILE = /\.(mp4|mov|m4v|webm|avi|mkv)$/i;
 const SHEET_FILE = /\.(xlsx|xlsm)$/i;
 // How much of an Excel file's text goes with the message (about 15,000 tokens).
 const SHEET_LIMIT = 60000;
+const JSON_FILE = /\.(json|jsonc|json5|geojson|har)$/i;
+// How much of a JSON file's text goes with the message (as for Excel files);
+// files larger than JSON_READ_LIMIT go by their path only.
+const JSON_LIMIT = 60000;
+const JSON_READ_LIMIT = 50 * 1024 * 1024;
 const AUDIO_FILE = /\.(wav|mp3|ogg|oga|flac|m4a|aac|aiff?|opus)$/i;
 // Larger sound files are attached without reading them (no waveform or length).
 const AUDIO_READ_LIMIT = 200 * 1024 * 1024;
@@ -35,6 +42,7 @@ function kindOfFile(file) {
   if (file.type.startsWith('video/') || VIDEO_FILE.test(file.name)) return 'video';
   if (file.type.startsWith('audio/') || AUDIO_FILE.test(file.name)) return 'audio';
   if (SHEET_FILE.test(file.name)) return 'sheet';
+  if (JSON_FILE.test(file.name) || file.type === 'application/json') return 'json';
   return null;
 }
 
@@ -155,6 +163,38 @@ function sheetNote(a) {
     + `<spreadsheet file="${a.name.replace(/"/g, "'")}">\n${parts.join('\n\n')}\n</spreadsheet>`;
 }
 
+// A JSON file: its text (the first JSON_LIMIT characters), what it holds,
+// and whether it parses (a broken file still goes, with the error).
+async function readJson(file) {
+  if (file.size > JSON_READ_LIMIT) return { images: [], size: file.size, tooBig: true };
+  const text = (await file.text()).replace(/^﻿/, '');
+  let summary = '', invalid = '';
+  try {
+    const v = JSON.parse(text);
+    const n = x => x.toLocaleString();
+    summary = Array.isArray(v) ? `an array of ${n(v.length)} item${v.length === 1 ? '' : 's'}`
+      : v && typeof v === 'object' ? `an object with ${n(Object.keys(v).length)} key${Object.keys(v).length === 1 ? '' : 's'}${Object.keys(v).length ? ` (${Object.keys(v).slice(0, 8).join(', ')}${Object.keys(v).length > 8 ? ', …' : ''})` : ''}`
+      : `a single ${v === null ? 'null' : typeof v}`;
+  } catch (err) {
+    invalid = String(err?.message || 'it does not parse');
+  }
+  return { images: [], size: file.size, text: text.slice(0, JSON_LIMIT), cut: text.length > JSON_LIMIT ? text.length : 0, summary, invalid };
+}
+
+function sizeText(bytes) {
+  return bytes < 1024 ? `${bytes} bytes` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+// What the agent gets for a JSON file: its path, what it holds, then its text.
+function jsonNote(a) {
+  const where = a.path || a.name;
+  if (a.error) return `Attached JSON file: ${where} (the app could not read it: ${a.error}${a.path ? '; work with the file itself' : ''})`;
+  if (a.tooBig) return `Attached JSON file: ${where} (${sizeText(a.size)}: too large to send with the message${a.path ? '; read the file itself' : ''})`;
+  const about = [sizeText(a.size), a.invalid ? `not valid JSON: ${a.invalid}` : a.summary].filter(Boolean).join(', ');
+  const cut = a.cut ? ` Only the first ${JSON_LIMIT.toLocaleString()} of its ${a.cut.toLocaleString()} characters fit here${a.path ? '; read the file for the rest' : '; the rest was not sent'}.` : '';
+  return `Attached JSON file: ${where} (${about}).${cut}\n<json-file file="${a.name.replace(/"/g, "'")}">\n${a.text.replace(/<\/json-file>/g, '<\\/json-file>')}\n</json-file>`;
+}
+
 function channelsText(n) {
   return n === 1 ? 'mono' : n === 2 ? 'stereo' : `${n} channels`;
 }
@@ -182,8 +222,8 @@ class Attachments {
     for (const file of files) {
       const kind = kindOfFile(file);
       if (!kind) { skipped.push(file.name); continue; }
-      const item = { id: this.nextId++, kind, name: file.name || ({ image: 'Pasted image', video: 'Video', audio: 'Sound', sheet: 'Spreadsheet' })[kind], path: file.deckPath || window.deck.pathForFile?.(file) || null, images: [], thumb: null, ready: null };
-      item.ready = ({ image: readImage, video: readVideo, audio: readAudio, sheet: readSheet })[kind](file, item.path)
+      const item = { id: this.nextId++, kind, name: file.name || ({ image: 'Pasted image', video: 'Video', audio: 'Sound', sheet: 'Spreadsheet', json: 'Pasted JSON' })[kind], path: file.deckPath || window.deck.pathForFile?.(file) || null, images: [], thumb: null, ready: null };
+      item.ready = ({ image: readImage, video: readVideo, audio: readAudio, sheet: readSheet, json: readJson })[kind](file, item.path)
         .then(r => Object.assign(item, r, { done: true }))
         .catch(err => { item.error = err?.message || 'Could not read this file.'; })
         .finally(() => this.render());
@@ -227,6 +267,10 @@ class Attachments {
         if (a.path) lines.push(sheetNote(a));
         continue;
       }
+      if (a.kind === 'json') {
+        lines.push(jsonNote(a));
+        continue;
+      }
       if (a.error || (a.kind !== 'audio' && !a.images.length)) continue;
       if (a.kind === 'image') {
         lines.push(`Attached image: ${a.path || a.name}`);
@@ -246,7 +290,7 @@ class Attachments {
     this.row.textContent = '';
     this.row.classList.toggle('hidden', !list.length);
     for (const a of list) {
-      const reading = !a.thumb && !a.error && !((a.kind === 'audio' || a.kind === 'sheet') && a.done);
+      const reading = !a.thumb && !a.error && !((a.kind === 'audio' || a.kind === 'sheet' || a.kind === 'json') && a.done);
       const chip = el('div', `attach-chip ${a.kind}` + (a.error ? ' error' : '') + (reading ? ' loading' : ''));
       chip.title = a.error ? `${a.name}: ${a.error}` : a.path || a.name;
       if (a.thumb) {
@@ -263,6 +307,17 @@ class Attachments {
         if (a.sheets) {
           chip.appendChild(el('span', 'attach-badge', `${a.sheets.length} sheet${a.sheets.length === 1 ? '' : 's'}`));
           chip.title = `${a.path}\n${a.sheets.map(s => `${s.name}: ${s.rows} rows × ${s.cols} columns${s.shown < s.rows ? ` (first ${s.shown} rows go with the message)` : ''}`).join('\n')}`;
+        }
+      }
+      if (a.kind === 'json') {
+        // Braces with the file's name, and its size; red-edged when it does
+        // not parse (it still goes, with the error).
+        chip.appendChild(el('span', 'attach-json-mark', '{ }'));
+        chip.appendChild(el('span', 'attach-sheet-name', a.name.replace(/\.json$/i, '')));
+        if (a.done) {
+          chip.appendChild(el('span', 'attach-badge', a.invalid ? 'not JSON' : sizeText(a.size)));
+          chip.classList.toggle('invalid', !!a.invalid);
+          chip.title = `${a.path || a.name}\n${a.tooBig ? `${sizeText(a.size)}: too large to send; the agent gets its path` : a.invalid ? `Not valid JSON: ${a.invalid}\nIt goes as text anyway.` : `${sizeText(a.size)}, ${a.summary}${a.cut ? `\nThe first ${JSON_LIMIT.toLocaleString()} characters go with the message${a.path ? '; the agent can read the rest from the file' : ''}` : ''}`}`;
         }
       }
       if (a.error) chip.appendChild(el('span', 'attach-badge', '!'));

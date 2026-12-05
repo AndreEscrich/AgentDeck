@@ -826,13 +826,14 @@ const attachments = new Attachments($('composer-attachments'), {
     box().classList.remove('drag-over');
     if (!canDrop()) return;
     const skipped = attachments.add([...e.dataTransfer.files]);
-    if (skipped.length) flashComposerNote(`Only images, videos, sounds and Excel files can be attached (${skipped.join(', ')} skipped).`);
+    if (skipped.length) flashComposerNote(`Only images, videos, sounds, Excel and JSON files can be attached (${skipped.join(', ')} skipped).`);
     $('input').focus();
   });
   $('input').addEventListener('paste', e => {
-    const files = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
+    const files = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/') || /\.(json|jsonc|json5|geojson|har)$/i.test(f.name) || f.type === 'application/json');
     if (!files.length) return;
-    // A pasted screenshot is attached; pasted text still goes into the box.
+    // A pasted screenshot or a copied JSON file is attached; pasted text
+    // still goes into the box.
     if (!e.clipboardData.getData('text')) e.preventDefault();
     attachments.add(files);
   });

@@ -130,7 +130,7 @@ function stripChecks(text) {
 }
 
 function stripAttachedData(text) {
-  return String(text).replace(/\n?<spreadsheet\b[^>]*>[\s\S]*?<\/spreadsheet>/g, '');
+  return String(text).replace(/\n?<spreadsheet\b[^>]*>[\s\S]*?<\/spreadsheet>/g, '').replace(/\n?<json-file\b[^>]*>[\s\S]*?<\/json-file>/g, '');
 }
 
 // An attached image at full size; Esc or a click closes it. all: the
