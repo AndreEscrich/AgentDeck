@@ -131,6 +131,8 @@ function csMember(m) {
 const pascal = s => String(s).split(/[^A-Za-z0-9]+/).filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join('');
 const csNamespace = ns => (!ns ? ns : ns === 'src' ? 'Game' : ns.split('.').map(pascal).join('.'));
 function csView(model) {
+  // A C# diagram (Unity) is never touched: all of this is for TypeScript.
+  if (!model.nodes.some(n => isTsFile(n.file))) return model;
   const nodes = model.nodes.map(n => {
     if (!isTsFile(n.file)) return n;
     const c = { ...n, tsName: n.name, namespace: csNamespace(n.namespace) };
