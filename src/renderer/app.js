@@ -1366,6 +1366,16 @@ const branchesView = new BranchesView();
 hub.onOpenBranches = () => { sfx('open'); show('branches'); };
 // A group's branch tag: the Branch diff view, with that branch picked.
 hub.onOpenBranch = b => { sfx('open'); show('branches'); branchesView.openBranch(b); };
+// A commit or branch chip in an agent's answer (render.js): a commit opens
+// in its container's Git section in the Hub, a branch in Branch diff.
+window.onGitRef = (ref, cwd) => {
+  if (ref.kind === 'branch') { hub.onOpenBranch({ name: ref.name, vcs: 'git' }); return; }
+  show('hub');
+  requestAnimationFrame(() => {
+    if (hub.showCommit(cwd, ref.hash, repoName(cwd))) sfx('open');
+    else toast(`${repoName(cwd) || 'This folder'} is not in the Hub: pin its container there to open commits in its Git section`);
+  });
+};
 hub.onOpenSettings = () => showSettings();
 // The Gallery: the game's art library (renderer/gallery.js). Use as
 // reference puts the images you picked on the Hub's message box.
@@ -2221,6 +2231,20 @@ hub.onPin = (key, info) => {
   else delete pinnedGroups[key];
   hub.pinned = new Map(Object.entries(pinnedGroups));
   try { localStorage.setItem('hubPinnedGroups', JSON.stringify(pinnedGroups)); } catch { /* not important */ }
+  refreshHub();
+};
+
+// Pinned repository containers (the pin in a container's header): they stay
+// in the Hub with no agents, by the repository's name, with a folder in it.
+let pinnedRepos = {};
+try { pinnedRepos = JSON.parse(localStorage.getItem('hubPinnedRepos') || '{}'); } catch { /* none pinned */ }
+hub.repoPins = new Map(Object.entries(pinnedRepos));
+hub.onPinRepo = (name, info) => {
+  sfx('select');
+  if (info) pinnedRepos[name] = info;
+  else delete pinnedRepos[name];
+  hub.repoPins = new Map(Object.entries(pinnedRepos));
+  try { localStorage.setItem('hubPinnedRepos', JSON.stringify(pinnedRepos)); } catch { /* not important */ }
   refreshHub();
 };
 

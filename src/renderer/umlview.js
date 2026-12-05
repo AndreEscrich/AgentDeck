@@ -61,6 +61,56 @@ const KIND_WORDS = { interface: 'interface', enum: 'enum', struct: 'struct', cla
 // reads, writes or runs on a component, resource or event; typescript.js).
 const USE_KINDS = new Set(['uses', 'reads', 'writes', 'runs-on']);
 
+// TypeScript as C#: the diagram shows a TypeScript type the way a Unity
+// programmer reads it (its hover text in C# types, its code as pseudo C#,
+// written by a helper model with the pseudo-csharp skill's rules). The C# |
+// TS switch in the diagram's corner shows the TypeScript again; the choice
+// is kept, for every diagram.
+const isTsFile = file => /\.[cm]?tsx?$/i.test(file || '');
+const tsAsCs = () => localStorage.getItem('umlTsView') !== 'ts';
+function setTsAsCs(on) {
+  try { localStorage.setItem('umlTsView', on ? 'cs' : 'ts'); } catch { /* not important */ }
+  window.dispatchEvent(new Event('uml-ts-view'));
+}
+// "Map<string, number[]> | null" -> "Dictionary<string, List<float>>": for
+// the hover text only (the code gets the helper's pseudo C#).
+function csType(t) {
+  let x = String(t || '').trim();
+  if (!x) return x;
+  const nullable = /\|\s*(null|undefined)\b/.test(x);
+  x = x.replace(/\s*\|\s*(null|undefined)\b/g, '').replace(/^(null|undefined)\s*\|\s*/, '');
+  x = x.replace(/\breadonly\s+/g, '');
+  // "((item: Item) => void)": the brackets around a function type.
+  while (/^\(.*\)$/.test(x) && balanced(x.slice(1, -1))) x = x.slice(1, -1).trim();
+  const arrow = /^\((.*)\)\s*=>\s*(.+)$/.exec(x);
+  if (arrow) {
+    const args = arrow[1].split(',').map(a => a.trim()).filter(Boolean).map(a => csType(a.replace(/^[\w$]+\??\s*:\s*/, '')));
+    const ret = csType(arrow[2]);
+    x = ret === 'void' ? (args.length ? `Action<${args.join(', ')}>` : 'Action') : `Func<${[...args, ret].join(', ')}>`;
+  } else {
+    for (let i = 0; i < 4; i++) x = x.replace(/([\w$.]+(?:<[^<>]*>)?)\[\]/g, 'List<$1>');
+    x = x.replace(/\bnumber\b/g, 'float').replace(/\bboolean\b/g, 'bool').replace(/\b(unknown|any)\b/g, 'object').replace(/\bundefined\b/g, 'void')
+      .replace(/\bReadonlyMap</g, 'Dictionary<').replace(/\bMap</g, 'Dictionary<').replace(/\bRecord</g, 'Dictionary<')
+      .replace(/\bReadonlySet</g, 'HashSet<').replace(/\bSet</g, 'HashSet<').replace(/\bReadonlyArray</g, 'List<').replace(/\bArray</g, 'List<')
+      .replace(/\bPromise<void>/g, 'Task').replace(/\bPromise</g, 'Task<');
+  }
+  if (nullable) x = /^(float|int|bool)$/.test(x) ? `${x}?` : `${x} (or null)`;
+  return x;
+}
+function balanced(t) {
+  let depth = 0;
+  for (const c of t) { if (c === '(') depth++; else if (c === ')' && --depth < 0) return false; }
+  return depth === 0;
+}
+function csMember(m) {
+  const params = (m.params || '').split(',').map(p => p.trim()).filter(Boolean).map(p => {
+    const parts = p.split(/\s+/);
+    const name = parts.pop();
+    return `${csType(parts.join(' '))} ${name}`;
+  }).join(', ');
+  return { ...m, type: m.type ? csType(m.type) : m.type, params };
+}
+
 // "Refresh()", "Count: int", "Load(string, int): Task", for the tooltips.
 function memberLabel(m) {
   if (m.kind === 'value') return m.name;
@@ -1321,7 +1371,8 @@ function drawUml(container, model, { onOpen, onToggle, collapsed = new Set(), vi
       g.appendChild(svgEl('rect', { class: 'uml-api-tag', x: b.w - 34, y: -9, width: 30, height: 16, rx: 8 }));
       g.appendChild(svgEl('text', { class: 'uml-api-text', x: b.w - 19, y: 3 }, 'API'));
     }
-    const changed = n.members.filter(m => m.change).map(m => `${CHANGE_SIGN[m.change]} ${memberLabel(m)}`);
+    const asCs = isTsFile(n.file) && tsAsCs();
+    const changed = n.members.filter(m => m.change).map(m => `${CHANGE_SIGN[m.change]} ${memberLabel(asCs ? csMember(m) : m)}`);
     const words = { new: 'New', mod: 'Changed', del: 'Deleted' };
     const shown = changed.slice(0, 20);
     if (changed.length > 20) shown.push(`… and ${changed.length - 20} more`);
@@ -1331,7 +1382,7 @@ function drawUml(container, model, { onOpen, onToggle, collapsed = new Set(), vi
       world.appendChild(g);
       continue;
     }
-    g.appendChild(svgEl('title', {}, `${KIND_WORDS[n.kind] || n.kind} ${n.namespace ? n.namespace + '.' : ''}${b.name}${roleText}\n${words[n.status]} in this task${shown.length ? `\n\n${shown.join('\n')}` : ''}\n\n${n.file}\nClick to open the diff`));
+    g.appendChild(svgEl('title', {}, `${asCs ? '(pseudo C#) ' : ''}${KIND_WORDS[n.kind] || n.kind} ${n.namespace ? n.namespace + '.' : ''}${b.name}${roleText}\n${words[n.status]} in this task${shown.length ? `\n\n${shown.join('\n')}` : ''}\n\n${n.file}\nClick to open the diff`));
     world.appendChild(g);
   }
   container.appendChild(svg);
@@ -1649,14 +1700,23 @@ function openDetail(panel, api, model, node, line, { files, comments, follow = n
         setTimeout(() => { if (!next(id)) window.uiSound?.('done'); }, 220);
       }
     };
-    head.append(step('‹', 'Previous type (←)', -1), step('›', 'Next type (→)', 1), text, send, done, back);
+    // A TypeScript type: its pseudo C# or its TypeScript diff (the same
+    // choice as the C# | TS switch in the diagram's corner).
+    const ts = isTsFile(n.file) && !!file;
+    const asCs = ts && tsAsCs();
+    if (ts) {
+      const lang = el('button', 'uml-detail-lang', asCs ? 'Show TypeScript' : 'Show C#');
+      lang.type = 'button';
+      lang.title = asCs ? 'Show the TypeScript diff this pseudo C# explains' : 'Show this type as pseudo C#, for Unity programmers';
+      lang.onclick = () => { setTsAsCs(!asCs); fill(n, at); };
+      head.append(step('‹', 'Previous type (←)', -1), step('›', 'Next type (→)', 1), text, lang, send, done, back);
+    } else head.append(step('‹', 'Previous type (←)', -1), step('›', 'Next type (→)', 1), text, send, done, back);
     if (!file) {
       body.appendChild(el('div', 'uml-detail-empty', 'No diff for this type.'));
       return;
     }
     // Changes, Full file or Side by side (see fileViews in diffview.js).
-    const views = fileViews(file, comments?.cwd, () => (comments ? comments.diff(file, { maxLines: 20000 }) : renderDiff(file, { maxLines: 20000 })), comments);
-    const diff = views;
+    const diff = asCs ? pseudoView(file, n, comments?.cwd) : fileViews(file, comments?.cwd, () => (comments ? comments.diff(file, { maxLines: 20000 }) : renderDiff(file, { maxLines: 20000 })), comments);
     body.appendChild(diff);
     if (follow) linkTypes(body, model, n);
     // The full file and side by side load after this, and switching views
@@ -1753,6 +1813,27 @@ function openDetail(panel, api, model, node, line, { files, comments, follow = n
     setTimeout(() => { box.remove(); backdrop.remove(); }, 190);
   };
   activeDetail = { box, panel, close, step: go };
+}
+
+// One TypeScript type as pseudo C# (main.js cs:pseudo writes it once and
+// keeps it). It takes a few seconds the first time.
+const pseudoCache = new Map();
+function pseudoView(file, n, cwd) {
+  const box = el('div', 'uml-pseudo');
+  const key = `${cwd}|${n.id}|${n.members.map(m => m.change || '').join('')}`;
+  const show = r => {
+    if (r?.text) box.replaceChildren(typeof markdown === 'function' ? markdown(r.text, cwd) : el('pre', null, r.text));
+    else box.replaceChildren(el('div', 'uml-detail-empty', `No pseudo C# for this type: ${r?.error || 'no answer'}. "Show TypeScript" shows its diff.`));
+  };
+  box.append(el('div', 'uml-pseudo-wait', 'Writing this type as pseudo C#…'));
+  if (!pseudoCache.has(key)) {
+    // The same file object the diagram's model was read from (cs:model).
+    const plain = { path: file.path, status: file.status, lines: file.lines, earlier: file.earlier };
+    const node = { name: n.name, status: n.status, line: n.line, endLine: n.endLine, members: n.members };
+    pseudoCache.set(key, window.deck.pseudoCs(cwd, plain, node).catch(err => ({ error: String(err?.message || err) })));
+  }
+  pseudoCache.get(key).then(r => { if (r?.error) pseudoCache.delete(key); show(r); });
+  return box;
 }
 
 // In a type's code: each name of another type of the diagram becomes a link
@@ -1865,6 +1946,28 @@ function umlPanel(fullModel, { files = [], comments = null, onFull = null, full 
   button('+', 'Zoom in', () => api?.zoom(1.25));
   button('Fit', 'Show the whole diagram', () => api?.fit());
   if (onFull) button('⤢', 'Open in the whole window', onFull);
+  // TypeScript types: shown as C# (hover text and code) or as TypeScript.
+  if (model.nodes.some(n => isTsFile(n.file))) {
+    const seg = el('div', 'uml-lang');
+    const opts = [['C#', true, 'Show the TypeScript types as pseudo C#, for Unity programmers'], ['TS', false, 'Show the original TypeScript']].map(([label, cs, title]) => {
+      const b = el('button', null, label);
+      b.type = 'button';
+      b.title = title;
+      b.onclick = e => { e.stopPropagation(); if (tsAsCs() !== cs) setTsAsCs(cs); };
+      seg.append(b);
+      return [b, cs];
+    });
+    const mark = () => { for (const [b, cs] of opts) b.classList.toggle('on', tsAsCs() === cs); };
+    mark();
+    tools.prepend(seg);
+    // Every diagram follows the switch: its marks, and its hover text drawn again.
+    const onView = () => {
+      if (!panel.isConnected) { window.removeEventListener('uml-ts-view', onView); return; }
+      mark();
+      if (api) { keepView = { ...api.view }; stage.innerHTML = ''; api = null; draw(); }
+    };
+    window.addEventListener('uml-ts-view', onView);
+  }
   // Moves the diagram to a type (a search, a link in a type's diff).
   const reveal = id => {
     // A type in a collapsed namespace or folder: open that box first.

@@ -4810,3 +4810,41 @@ input.tickets-assist-input:focus { outline: none; border-color: var(--accent); }
   .git-diff { grid-column: 1 / -1; border-left: none !important; border-top: 1px solid #2f261e; }
   .git-filter input { width: 110px; }
 }
+
+/* A repository container's pin (in its header) and a container with no
+   panel in it: only its header (and the Git section when open). */
+.hub-repo-head .repo-pin { margin-left: auto; }
+.hub-repo-head .section-unity:not(.hidden) ~ .repo-pin { margin-left: 0; }
+.hub-repo:hover .repo-pin { opacity: 1; }
+.hub-repo.pinned .repo-pin { opacity: 1; color: var(--accent); border-color: var(--accent); }
+.hub-repo.pinned .repo-pin svg { transform: none; fill: currentColor; }
+.hub-repo.bare .hub-repo-head { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
+.hub-repo.bare .hub-repo-body { display: none; }
+.hub-repo.bare { padding-bottom: 10px; }
+.hub-board.tight .hub-repo.bare { padding-bottom: 7px; }
+.hub-repo.bare { cursor: pointer; transition: border-color 0.2s, box-shadow 0.2s; }
+.hub-repo.bare:hover { border-color: var(--text-faint); }
+.hub-repo.bare.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+
+/* Commits and branches named in an answer (render.js markGitRefs) */
+.git-ref { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; vertical-align: -2px; padding: 1px 8px 1px 6px;
+  border: 1px solid var(--border); border-radius: 999px; background: rgba(255, 236, 210, 0.04); color: var(--text-dim);
+  font: inherit; font-size: 0.9em; line-height: 1.5; cursor: pointer; transition: border-color 0.15s, color 0.15s, background 0.15s; }
+.git-ref svg { flex-shrink: 0; color: var(--accent); }
+.git-ref .git-ref-name { font-family: var(--mono); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.git-ref.commit .git-ref-name { color: #8fb8ff; }
+.git-ref .git-ref-subject { color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+.git-ref:hover { color: var(--text); border-color: var(--accent); background: var(--bg-hover); }
+
+/* TypeScript as pseudo C# in the class diagram (umlview.js): the C# | TS
+   switch in the diagram's corner, the button in a type's code, and the code. */
+.uml-lang { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--bg-panel); }
+.uml-tools .uml-lang button { min-width: 0; border: 0; border-radius: 0; padding: 2px 9px; font-family: var(--mono); font-size: 12px; color: var(--text-faint); background: transparent; }
+.uml-tools .uml-lang button.on { color: var(--bg); background: var(--accent); font-weight: 700; }
+.uml-tools .uml-lang button:not(.on):hover { color: var(--text); }
+.uml-detail-lang { padding: 4px 10px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text-dim); font-size: 12px; cursor: pointer; white-space: nowrap; }
+.uml-detail-lang:hover { color: var(--text); border-color: var(--accent); }
+.uml-pseudo { padding: 12px 18px 18px; }
+.uml-pseudo .msg-text pre { margin: 0 0 12px; }
+.uml-pseudo-wait { padding: 24px; color: var(--text-faint); font-style: italic; }
+.uml-pseudo-wait::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 10px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; vertical-align: -1px; animation: spin 0.8s linear infinite; }

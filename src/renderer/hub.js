@@ -1196,6 +1196,14 @@ class Hub {
       if (!repoCwds.has(name)) repoCwds.set(name, []);
       if (sec.cwd) repoCwds.get(name).push(sec.cwd);
     });
+    // Pinned repositories stay with no agent and no pinned category: after
+    // the others, with the folder they were pinned with (for the branch and
+    // the Git section).
+    for (const [name, pin] of this.repoPins || []) {
+      this.repoBox(name);
+      if (!repoFirst.has(name)) repoFirst.set(name, sorted.length + repoFirst.size);
+      if (!repoCwds.get(name)?.length && pin.cwd) repoCwds.set(name, [pin.cwd]);
+    }
     // Copies of one repository (MyGame, MyGame2, MyGame3: the same name with
     // a number at the end) stay together, in the order of their numbers, at
     // the place of the first of them; no number counts as 1.
@@ -1216,7 +1224,15 @@ class Hub {
     const before = !this.drag && moving.length ? new Map([...this.repos.values()].map(r => [r, r.el.getBoundingClientRect()])) : null;
     for (const [name, repo] of this.repos) {
       const n = repoCounts.get(name) || 0;
-      repo.el.classList.toggle('hidden', !repoCounts.has(name));
+      const pinned = !!this.repoPins?.has(name);
+      repo.el.classList.toggle('hidden', !repoCounts.has(name) && !pinned);
+      repo.el.classList.toggle('pinned', pinned);
+      // No panel in it (no agent, no pinned category): only its header.
+      repo.el.classList.toggle('bare', !repoCounts.has(name));
+      if (!repoCounts.has(name)) repo.el.title = 'Click to start the next agent here (no category)';
+      else repo.el.removeAttribute('title');
+      repo.pin.title = pinned ? 'Unpin: this container goes when its last agent and category are gone' : 'Pin: keep this container in the Hub (its header, branch and Git section) with no agents';
+      repo.pin.setAttribute('aria-pressed', String(pinned));
       repo.el.style.order = String(repoPlace.get(name) ?? 1000);
       repo.count.textContent = `${n} agent${n === 1 ? '' : 's'}`;
       repo.cwds = repoCwds.get(name) || [];
@@ -1231,6 +1247,7 @@ class Hub {
       }
       this.updateGit(repo);
     }
+    this.markBare();
     if (before) {
       for (const [repo, r] of before) {
         if (repo.el.classList.contains('hidden') || !r.height) continue;
@@ -1244,7 +1261,7 @@ class Hub {
     if (this.svnStates) this.setTactileSvn(this.svnStates);
     this.ensureKeyAgent();
 
-    const anyPanel = agents.length > 0 || sorted.some(sec => !sec.el.classList.contains('hidden'));
+    const anyPanel = agents.length > 0 || sorted.some(sec => !sec.el.classList.contains('hidden')) || [...this.repos.values()].some(r => !r.el.classList.contains('hidden'));
     this.empty.classList.toggle('hidden', anyPanel);
     requestAnimationFrame(() => this.fitToHeight());
     this.grid.classList.toggle('hidden', !anyPanel);
@@ -1351,14 +1368,39 @@ class Hub {
     const gitCount = el('button', 'hub-repo-changes hidden');
     gitCount.type = 'button';
     gitCount.onclick = e => { e.stopPropagation(); if (repo.gitCwd) this.toggleGit(repo); };
-    head.append(title, branch, gitCount, count, unity, tsvn);
+    // Pin: the container stays in the Hub with no agents (app.js keeps it).
+    const pin = el('button', 'section-pin repo-pin');
+    pin.type = 'button';
+    pin.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6l-1 6 4 4v2H6v-2l4-4z"/><path d="M12 15v6"/></svg>';
+    pin.onclick = e => {
+      e.stopPropagation();
+      this.onPinRepo?.(name, this.repoPins?.has(name) ? null : { cwd: repo.gitCwd || repo.cwds[0] || null });
+    };
+    head.append(title, branch, gitCount, count, unity, tsvn, pin);
     const gitSlot = el('div', 'hub-repo-git');
     const body = el('div', 'hub-repo-body');
     box.append(head, gitSlot, body);
     this.grid.appendChild(box);
-    repo = { name, el: box, title, branch, count, unity, tsvn, gitCount, gitSlot, body, cwds: [], cwd: null, svnCwd: null, gitCwd: null };
+    repo = { name, el: box, title, branch, count, unity, tsvn, pin, gitCount, gitSlot, body, cwds: [], cwd: null, svnCwd: null, gitCwd: null };
     // Drag a repository by its title row to put it before or after the others.
-    head.addEventListener('pointerdown', e => this.pressGroup(e, repo));
+    let down = null;
+    head.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY }; this.pressGroup(e, repo); });
+    // While the Git section is open, a click anywhere on the title row
+    // (not on its buttons, and not the end of a drag) closes it.
+    head.addEventListener('click', e => {
+      const moved = !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 6;
+      down = null;
+      if (moved || e.target.closest('button')) return;
+      if (repo.gitCwd && this.gitOpenNames().has(repo.name)) this.toggleGit(repo);
+      else if (box.classList.contains('bare')) this.pickBare(repo);
+    });
+    // A container with only its header (pinned, no panel): a click on it
+    // (outside the header and the Git section) points the message box at
+    // its folder with no category, like a click on a category panel.
+    box.addEventListener('click', e => {
+      if (!box.classList.contains('bare') || this.justDragged || e.target.closest('button, .hub-repo-head, .hub-repo-git')) return;
+      this.pickBare(repo);
+    });
     this.repos.set(name, repo);
     return repo;
   }
@@ -1428,6 +1470,20 @@ class Hub {
     repo.git.open();
   }
 
+  // A commit named in an agent's answer: open the Git section of the
+  // container that holds this folder and show what the commit changed.
+  // False when no container in the Hub holds it.
+  showCommit(cwd, hash, name) {
+    const shown = [...this.repos.values()].filter(r => r.gitCwd && !r.el.classList.contains('hidden'));
+    const repo = shown.find(r => r.cwds.includes(cwd)) || shown.find(r => r.name === name);
+    if (!repo) return false;
+    if (!repo.git) this.toggleGit(repo);
+    repo.git.preview = { commit: hash };
+    if (repo.git.status) repo.git.render();
+    repo.el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return true;
+  }
+
   toggleGit(repo) {
     const names = this.gitOpenNames();
     if (repo.git) {
@@ -1479,11 +1535,26 @@ class Hub {
     }
   }
 
+  // A header-only container: the message box points at its folder, no category.
+  pickBare(repo) {
+    const cwd = repo.gitCwd || repo.cwds[0];
+    if (cwd) this.onPickGroup?.(null, cwd);
+  }
+
   // Outlines the panel the message box points at (key: Category id + "\n" + repository).
+  // A header-only container is outlined when the box points at its folder with no category.
   markSelected(key) {
     this.selectedKey = key;
     for (const sec of this.sections.values()) sec.el.classList.toggle('selected', sec.key === key);
+    this.markBare();
     this.ensureKeyAgent();
+  }
+
+  markBare() {
+    const key = this.selectedKey;
+    for (const repo of this.repos.values()) {
+      repo.el.classList.toggle('selected', !!key && repo.el.classList.contains('bare') && key === `\n${repo.name}`);
+    }
   }
 
   // ---------- choosing with the keyboard ----------

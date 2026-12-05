@@ -714,6 +714,31 @@ app.whenReady().then(() => {
   // The namespace of C# files, for their titles in the Changes card: the
   // first "namespace X" line in the first 256 KB, or null.
   ipcMain.handle('cs:model', (_e, cwd, files) => codeModel(cwd, files));
+  // The pseudo C# of one TypeScript type (the class diagram's C# view): the
+  // type's lines as the task left them (before, for a deleted file), written
+  // by a helper model, kept on disk by the code's hash so it is written once.
+  ipcMain.handle('cs:pseudo', async (_e, cwd, file, node) => {
+    try {
+      const v = await require('./undo').versions(cwd, file);
+      if (v.error) return { error: v.error };
+      const lines = (node.status === 'del' || file.status === 'del' ? v.before : v.after) || [];
+      const from = Math.max(1, Number(node.line) || 1);
+      const to = Math.min(lines.length, Number(node.endLine) || lines.length, from + 600);
+      const code = lines.slice(from - 1, to).join('\n');
+      const changes = (node.members || []).filter(m => m.change).map(m => `${{ new: '+', mod: '~', del: '−' }[m.change]} ${m.name}`);
+      const key = require('crypto').createHash('sha1').update(JSON.stringify([file.path, node.name, code, changes])).digest('hex');
+      const dir = path.join(app.getPath('userData'), 'pseudo-cs');
+      const saved = path.join(dir, `${key}.md`);
+      if (fs.existsSync(saved)) return { text: fs.readFileSync(saved, 'utf8') };
+      const text = await require('./agents').pseudoCsharp(getConfig(), { file: file.path, name: node.name, code, changes });
+      if (!text) return { error: 'The helper model gave no answer.' };
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(saved, text);
+      return { text };
+    } catch (err) {
+      return { error: String(err?.message || err) };
+    }
+  });
   ipcMain.handle('clipboard:write', (_e, text) => { require('electron').clipboard.writeText(String(text ?? '')); return true; });
   ipcMain.handle('assets:describe', (_e, cwd, file) => require('./unityassets').describeAsset(cwd, file).catch(err => ({ error: err.message })));
   ipcMain.handle('slash:list', (_e, cwd) => require('./slashcommands').list(cwd));
@@ -782,6 +807,8 @@ app.whenReady().then(() => {
     ipcMain.handle('git:switch', wrap((cwd, name, create) => gp(cwd).switchTo(cwd, name, create)));
     ipcMain.handle('git:log', wrap((cwd, opts) => gp(cwd).log(cwd, { all: !!opts?.all })));
     ipcMain.handle('git:show', wrap((cwd, hash) => gp(cwd).show(cwd, hash)));
+    // Commits and branches named in an agent's answer (git only).
+    ipcMain.handle('git:resolve', wrap((cwd, tokens) => (gp(cwd).resolve ? gp(cwd).resolve(cwd, tokens) : Promise.resolve([]))));
     ipcMain.handle('git:discard', wrap((cwd, files) => gp(cwd).discard(cwd, files)));
     ipcMain.handle('git:merge', wrap((cwd, name) => gp(cwd).merge(cwd, name)));
     ipcMain.handle('git:abortMerge', wrap(cwd => gp(cwd).abortMerge(cwd)));
