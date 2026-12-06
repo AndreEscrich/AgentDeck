@@ -1650,6 +1650,35 @@ function stepPhrase(name, input = {}) {
 }
 
 // The one argument worth showing next to a tool name in the collapsed card.
+// How long a tool call took: 0.4s, 12s, 4m 05s, 1h 02m.
+function toolDuration(ms) {
+  if (ms < 1000) return `${(ms / 1000).toFixed(1)}s`;
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
+// The running calls' times count up, once a second, while any is running.
+// (Hidden chats count too: the set holds the elements, not a page query.)
+let toolTicker = null;
+const runningTimes = new Set();
+function tickToolTimes(time) {
+  if (time) runningTimes.add(time);
+  if (toolTicker) return;
+  toolTicker = setInterval(() => {
+    for (const t of runningTimes) if (!t.classList.contains('running')) runningTimes.delete(t);
+    if (!runningTimes.size) { clearInterval(toolTicker); toolTicker = null; return; }
+    const now = Date.now();
+    for (const t of runningTimes) {
+      const ms = now - Number(t.dataset.start);
+      t.textContent = toolDuration(ms);
+      t.classList.toggle('slow', ms >= 60000);
+    }
+  }, 1000);
+}
+
 function toolSummary(name, input = {}) {
   const pick = input.command || input.file_path || input.notebook_path || input.pattern
     || input.url || input.query || input.description || input.prompt || input.skill;
@@ -2504,7 +2533,10 @@ class Transcript {
     const row = el('div', 'agent-row');
     const spinner = el('span', 'steps-spinner');
     const state = el('span', 'tool-state pending', 'running');
-    row.append(spinner, el('span', 'agent-name', name), state);
+    const time = el('span', 'tool-time');
+    const start = this.msgTime;
+    if (start && !this.replaying) { time.classList.add('running'); time.dataset.start = start; tickToolTimes(time); }
+    row.append(spinner, el('span', 'agent-name', name), time, state);
     const activity = el('span', 'agent-activity', 'Starting…');
     summary.append(row, activity);
     const body = el('div', 'agent-body');
@@ -2512,7 +2544,7 @@ class Transcript {
     box.grid.appendChild(slot);
     const entry = { el: slot, box, body, state, spinner, activity, name, steps: 0, prompt: '', background: false };
     this.slots.set(block.id, entry);
-    this.tools.set(block.id, { card: slot, slot: entry, name: block.name, input: block.input || {} });
+    this.tools.set(block.id, { card: slot, slot: entry, name: block.name, input: block.input || {}, start, time });
   }
 
   slotDone(slot, isError, text) {
@@ -2588,6 +2620,15 @@ class Transcript {
     this.pipe?.turnEnd(!!(result && (result.is_error || /^error/.test(result.subtype || ''))));
     this.clearDraft();
     this.turn = null;
+    // A call the task ended without an answer to (stopped, or the agent
+    // quit) stops counting at the end of the task.
+    for (const tool of this.tools.values()) {
+      if (!tool.time?.classList.contains('running') || tool.background) continue;
+      const ms = Math.max(0, Date.now() - tool.start);
+      tool.time.classList.remove('running');
+      delete tool.time.dataset.start;
+      tool.time.textContent = `${toolDuration(ms)}, stopped`;
+    }
     // Names the task's saved Changes card (see restoreChanges).
     turn.endUuid = this.lastAssistant?.uuid || null;
 
@@ -2663,8 +2704,11 @@ class Transcript {
     // governor's: they do not move the pipeline's progress.
     this.fromSubagent = !!msg.parent_tool_use_id;
     this.parentTool = msg.parent_tool_use_id || null;
+    // When this message was said: its saved time in a loaded session, now
+    // while the agent works (null when a saved one has none, e.g. Codex).
+    this.msgTime = msg.timestamp ? Date.parse(msg.timestamp) || null : this.replaying ? null : Date.now();
     switch (msg.type) {
-      case 'user': return this.addUser(msg.message, msg.tool_use_result, msg.isSynthetic || msg.isMeta);
+      case 'user': this.backgroundDone(msg.message); return this.addUser(msg.message, msg.tool_use_result, msg.isSynthetic || msg.isMeta);
       case 'assistant': return this.addAssistant(msg.message);
       case 'stream_event': return this.addStreamEvent(msg.event);
       case 'result': return this.finishTurn(msg);
@@ -3011,9 +3055,49 @@ class Transcript {
       el('span', 'tool-arg', toolSummary(block.name, block.input)),
       el('span', 'tool-state pending', '…'),
     );
+    // How long the call takes: counts up while it runs, then stays.
+    const time = el('span', 'tool-time');
+    const start = this.msgTime;
+    if (start && !this.replaying) { time.classList.add('running'); time.dataset.start = start; tickToolTimes(time); }
+    summary.insertBefore(time, summary.lastChild);
     d.append(summary, el('pre', null, clip(JSON.stringify(block.input, null, 2))));
-    this.tools.set(block.id, { card: d, name: block.name, input: block.input || {} });
+    this.tools.set(block.id, { card: d, name: block.name, input: block.input || {}, start, time });
     return d;
+  }
+
+  // The finished call's time, from its start to its result.
+  stampTool(tool) {
+    const t = tool.time;
+    if (!t) return;
+    t.classList.remove('running');
+    delete t.dataset.start;
+    if (!tool.start || !this.msgTime) { t.textContent = ''; return; }
+    // A background command only started: it keeps counting until the
+    // notification that it finished (backgroundDone).
+    if (tool.input?.run_in_background && !tool.ended) {
+      tool.background = true;
+      t.title = 'Runs in the background: counts until it finishes';
+      if (!this.replaying) { t.classList.add('running'); t.dataset.start = tool.start; tickToolTimes(t); } else t.textContent = 'background';
+      return;
+    }
+    const ms = Math.max(0, this.msgTime - tool.start);
+    t.textContent = toolDuration(ms);
+    t.classList.toggle('slow', ms >= 60000);
+    t.title = `Took ${toolDuration(ms)}${tool.background ? ', in the background' : ''}`;
+  }
+
+  // "Background command … completed": the notification names the call that
+  // started it, which then shows its whole time.
+  backgroundDone(message) {
+    const c = message?.content;
+    const text = typeof c === 'string' ? c : Array.isArray(c) ? c.filter(b => b?.type === 'text').map(b => b.text).join('\n') : '';
+    if (!text.includes('<task-notification')) return;
+    for (const m of text.matchAll(/<tool-use-id>([^<]+)<\/tool-use-id>/g)) {
+      const tool = this.tools.get(m[1].trim());
+      if (!tool?.background || tool.ended) continue;
+      tool.ended = true;
+      this.stampTool(tool);
+    }
   }
 
   fillTool(block, toolUseResult) {
@@ -3022,6 +3106,7 @@ class Transcript {
     if (this.turn?.unityWait?.ids.has(block.tool_use_id)) this.turn.unityWait.lastEnd = Date.now();
     const tool = this.tools.get(block.tool_use_id);
     if (!tool) return;
+    this.stampTool(tool);
     const state = tool.card.querySelector('.tool-state');
     state.className = 'tool-state ' + (block.is_error ? 'err' : 'ok');
     state.textContent = block.is_error ? 'failed' : 'done';

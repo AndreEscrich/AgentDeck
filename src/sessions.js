@@ -139,14 +139,15 @@ function loadTranscript(file) {
     if (!cwd && e.cwd) cwd = e.cwd;
     if (e.type === 'assistant' && e.message) {
       // uuid and session: where going back to your next message continues from.
-      messages.push({ type: 'assistant', message: e.message, uuid: e.uuid, session_id: e.sessionId });
+      // timestamp: when it was said, for how long each tool call took.
+      messages.push({ type: 'assistant', message: e.message, uuid: e.uuid, session_id: e.sessionId, timestamp: e.timestamp });
     } else if (e.type === 'system' && e.subtype === 'compact_boundary') {
       // Claude Code summarized the conversation up to here (see autoCompact).
       messages.push({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: e.compactMetadata?.trigger, pre_tokens: e.compactMetadata?.preTokens } });
     } else if (e.type === 'user' && e.message && !e.isMeta && !e.isCompactSummary) {
       const content = e.message.content;
       const hasToolResult = Array.isArray(content) && content.some(c => c.type === 'tool_result');
-      if (hasToolResult || userText(e)) messages.push({ type: 'user', message: e.message, tool_use_result: e.toolUseResult });
+      if (hasToolResult || userText(e)) messages.push({ type: 'user', message: e.message, tool_use_result: e.toolUseResult, timestamp: e.timestamp });
     }
   }
   return { cwd, messages };

@@ -419,6 +419,11 @@ details.tool .tool-state { flex-shrink: 0; font-size: 11px; }
 details.tool .tool-state.pending { color: var(--busy); }
 details.tool .tool-state.ok { color: var(--ok); }
 details.tool .tool-state.err { color: var(--err); }
+/* How long each tool call took (counts up while it runs); a minute or more stands out. */
+.tool-time { flex-shrink: 0; font-family: var(--mono); font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.tool-time:empty { display: none; }
+.tool-time.running { color: var(--busy); }
+.tool-time.slow { color: var(--accent, #c8894a); font-weight: 600; }
 details pre {
   margin: 0;
   padding: 8px 10px;
